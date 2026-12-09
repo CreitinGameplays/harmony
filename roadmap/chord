@@ -1,0 +1,74 @@
+# chord — package manager and build tool roadmap
+
+Legend: `[ ]` not started · `[/]` partial · `[x]` done.
+
+`chord` is the package manager and build tool for the final `harmony`
+compiler. The design lives in **`docs/chord.md`**; read it first. It is not
+part of the current compiler or the seed build.
+
+## Phases
+
+Each phase ends with a gate. Nothing here changes the `harmony` compiler until
+the import-parser phase lands.
+
+### C0 — Design [x]
+
+- [x] Import rules (local quoted file vs. unquoted `path` package), planned
+      grammar extension, and the two `NAME-04` hints.
+- [x] `~/.harmony/` toolchain/registry/cache layout, pinned `std.hlib`.
+- [x] `.hlib` container (`HEAD`/`META`/`IR`/`AUDIT`/`OBJ`).
+- [x] `chord.toml` safety policy, `chord.lock` audit hashes, CLI surface.
+
+Gate: the document records what must land and what is deliberately deferred.
+
+### C1 — Import syntax and resolution [ ]
+
+- [ ] Parse `import (STRING | path) ["as" ID];` with a regression corpus:
+      quoted imports stay byte-compatible, unquoted imports resolve a `.hlib`.
+- [ ] `NAME-04` for a quoted library (`import "std/fs";`) and for an unknown
+      package with a local file of that name (`import geometry;`).
+- [ ] Enforce `export` visibility across the package boundary.
+
+### C2 — `.hlib` container [ ]
+
+- [ ] Deterministic writer/reader with the ABI tag and fixed section order.
+- [ ] `META` signatures, `IR`, `AUDIT` extraction, optional `OBJ`.
+- [ ] Round-trip and ABI-mismatch tests; the same loader for `std` and
+      third-party packages.
+
+### C3 — Toolchains [ ]
+
+- [ ] `~/.harmony/toolchains/<ver>/` layout with `bin/`, `lib/std.hlib`,
+      read-only `src/`, `data/`.
+- [ ] `chord toolchain list|install`; `harmony` reads only `std.hlib` during
+      normal compilation.
+
+### C4 — Registry and lockfile [ ]
+
+- [ ] Registry fetch and immutable `registry/src/<pkg>-<ver>-<sha256>/`.
+- [ ] `chord.lock` version + source hash + `AUDIT` hash pinning.
+- [ ] `chord update` reports added/modified `unchecked` reasons before
+      finalizing.
+
+### C5 — Safety policy [ ]
+
+- [ ] `deny_unchecked` and `allow_unchecked_deps` enforced from `AUDIT`.
+- [ ] `chord audit` splits app / deps / std; std is hidden unless
+      `--include-std`.
+- [ ] Declarative `[native]` C FFI; never execute dependency build scripts.
+
+### C6 — Caching and CLI [ ]
+
+- [ ] `cache_key` over ABI, target, backend, `-O`, policy, normalized source
+      and sorted dependency hashes.
+- [ ] Atomic `cache/tmp/` → `cache/hlib|obj/` renames; `chord cache gc`.
+- [ ] `chord new/build/run/check/test/add/remove/update/audit/pack/install`.
+
+### C7 — End-to-end gate [ ]
+
+- [ ] Fresh `chord new` → `add` dependency → `build` → `run` → `test` →
+      `pack` → re-build from `chord.lock`, deterministic.
+- [ ] A dependency policy test: `deny_unchecked = true` stops an unapproved
+      dependency that adds `unchecked`, and allows an approved one.
+- [ ] Cache test: `-O2` and `-O3`/`--emit=c` coexist; a wiped cache rebuilds
+      identical artifacts.

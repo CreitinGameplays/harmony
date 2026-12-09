@@ -1052,3 +1052,25 @@ and (c) treat the latest compiler release as the next seed.
     the same commit, with regenerated parser artifacts and a `test/corpus/v1.txt`
     gate (5/5). The Zed `highlights.scm`, indent config and grammar rev in
     `extension.toml` were updated in this repo.
+
+## chord — package manager (design only)
+
+`docs/chord.md` records the package-manager design; `roadmap/chord` has the
+phase checklist. None of it is implemented yet: the current parser accepts
+only local quoted imports, and the compiler does not read `.hlib` files.
+
+- [x] Documented import rules (quoted local file vs. unquoted `path` package),
+      the planned EBNF extension, `NAME-04` hints, and `as ID` aliases.
+- [x] Documented `~/.harmony/` (toolchains, registry, cache), the pinned
+      `std.hlib`, the `.hlib` sections (`HEAD`/`META`/`IR`/`AUDIT`/`OBJ`),
+      content-addressed cache keys, `chord.toml` safety policy and the
+      `chord` CLI.
+- [ ] C1 import syntax and resolution (quoted/unquoted, aliases, visibility,
+      both `NAME-04` hints).
+- [ ] C2 deterministic `.hlib` reader/writer and ABI tag.
+- [ ] C3 versioned `~/.harmony/toolchains/` with `std.hlib` + `src/` + `data/`.
+- [ ] C4 registry, `chord.lock` pinning and audit-hash diffing.
+- [ ] C5 `deny_unchecked` / `allow_unchecked_deps` policy and the three
+      `chord audit` buckets.
+- [ ] C6 cache keys, atomic renames and `chord cache gc`.
+- [ ] C7 end-to-end `new` → `add` → `build` → `run` → `test` → `pack` gate.

@@ -499,7 +499,7 @@ Rules:
 One file is one module. No headers, no include guards.
 
 ```c
-// geometry.src
+// geometry.harmony
 export struct Vec2 { x: f64; y: f64; }
 
 export fn length(v: &Vec2) -> f64 {
@@ -508,8 +508,8 @@ export fn length(v: &Vec2) -> f64 {
 
 fn helper() { }                      // private to this file
 
-// main.src
-import "geometry.src";
+// main.harmony
+import "geometry.harmony";
 
 fn main() {
     let v = geometry::Vec2 { .x = 3.0, .y = 4.0 };
@@ -523,7 +523,12 @@ fn main() {
   normalized, so the same file always has one identity: two importers that
   spell the path differently (`"lib/shared.harmony"` and
   `"lib/nested/../shared.harmony"`) share **one** module, merged once.
-- Import cycles are an error. The standard library is in the implicit prelude plus a handful of importable modules (`import "std/io.src";`).
+- Import cycles are an error. The standard library is in the implicit prelude plus a handful of importable modules (today by a local quoted path; the planned `import std::io;` form is described in `docs/chord.md`).
+- **Planned package imports (not implemented).** A quoted path is always a
+  local `.harmony`/`.hr` file. Unquoted paths (`import std::fs;`,
+  `import json;`, `import json::stream;`) will resolve to a compiled `.hlib`
+  package declared in `chord.toml`, with an optional `as ID` alias. The full
+  design, `.hlib` container and `chord` CLI live in `docs/chord.md`.
 
 *harmony-base (bootstrap) implements this as an eager merge:* every module is
 loaded depth-first (each merged once, in source order), imported items are
@@ -1579,8 +1584,8 @@ The prelude (always in scope) plus a few importable modules. Signatures use the 
 | Item | Meaning |
 |---|---|
 | `read_line() -> Outcome<String, IoError>` | One line from stdin. |
-| `import "std/fs.src";` → `fs::read_to_string(path: &str) -> Outcome<String, IoError>` | Read a file. |
-| `import "std/env.src";` → `env::args() -> Vec<String>` | Command-line arguments. |
+| planned `import std::fs;` → `fs::read_to_string(path: &str) -> Outcome<String, IoError>` | Read a file (delivered from `std.hlib`; see `docs/chord.md`). |
+| planned `import std::env;` → `env::args() -> Vec<String>` | Command-line arguments (delivered from `std.hlib`). |
 
 
 ---
@@ -2488,6 +2493,9 @@ fn main() {
 
 program       = { import } { item } ;
 import        = "import" STRING ";" ;
+(* Planned extension (docs/chord.md), not implemented:
+   import = "import" ( STRING | path ) [ "as" ID ] ";" ;
+   path   = ID { "::" ID } ;                                              *)
 
 item          = [ "export" ] ( fn_decl | const_decl | struct_decl | enum_decl
                               | abilities_decl )
@@ -2794,6 +2802,10 @@ flags:  --format=pretty|line|json   --all   --strict   --deny-unchecked
         --backend=llvm-c|clang             native LLVM-C (default) or clang debug path
 ```
 
+A separate planned binary, `chord` (`docs/chord.md`), owns dependency
+resolution, `.hlib` packages and reproducible builds, and forwards these
+compiler flags. It is not part of the compiler CLI today.
+
 `-v`/`--verbose` writes a stage trace to stderr: bytes read per root module,
 items parsed, stops after checking, and the output path on a successful build.
 Program stdout and exit codes are unchanged, so verbose output never affects
@@ -2983,7 +2995,8 @@ everything above it can be audited as ordinary code.
   `lc audit` (§13.4) should report std and application code **separately**.
 - **Lang items must be versioned.** The compiler refers to std types like
   `Maybe`, `Range` and `Heap` by well-known names, so the two ship **pinned
-  together**.
+  together**. The planned packaging for this pair (`~/.harmony/toolchains/`,
+  `std.hlib`, `.hlib` ABI tag) is in `docs/chord.md`.
 - **Speed depends on inlining.** The intrinsics must compile to one-line LLVM
   (or C) operations, or the "library" version of everything gets slower than
   the hardcoded one.

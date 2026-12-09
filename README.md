@@ -58,6 +58,7 @@ Also install (for fuzzing tests): https://github.com/google/honggfuzz
 | `docs/changelog.md` | Version history and the vocabulary map (moved out of `harmony.md` §1). |
 | `docs/c2x-seed.md` | The retired stage-0 compiler (x86_64 assembly); archived with the legacy tree. |
 | `docs/keywords.md` | Keyword / builtin reference. |
+| `docs/chord.md` | Planned `chord` package manager, `.hlib` format and toolchain layout (design only). |
 | `bootstrap/seed/` | Checksum and provenance for the stage-0 seed; the binary is downloaded from a release. |
 | `library/runtime/` | The freestanding runtime the compiler links in. |
 | `harmony/` | The self-hosted compiler (`*.hr`); phase plan in `roadmap/harmony`. |

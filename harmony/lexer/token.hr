@@ -80,6 +80,10 @@ copy enum TokKind {
     CaretEq,
     ShlEq,
     ShrEq,
+    // Scoped AST macros (§20.5). Appended last so every earlier kind keeps
+    // its numeric value; the scanner's hardcoded kind codes stay valid.
+    Hash,       // `#`
+    Ellipsis,   // `...`
 }
 
 // One token. `text` is the spelling *as written* (for a literal, without its
@@ -155,6 +159,8 @@ export fn kind_name(k: TokKind) -> &str {
         case CaretEq: { return "punct"; }
         case ShlEq: { return "punct"; }
         case ShrEq: { return "punct"; }
+        case Hash: { return "punct"; }
+        case Ellipsis: { return "punct"; }
     }
     return "punct";
 }

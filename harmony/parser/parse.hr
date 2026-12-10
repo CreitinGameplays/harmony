@@ -339,6 +339,159 @@ fn parse_call_args(p: &mut pctx::Parser) -> vec::Vec<i32> {
     return args;
 }
 
+// ---------------------------------------------------------------------------
+// Scoped AST macro call sites (§20.5.6)
+//
+//   macro_expr = "#" path "(" [ margs ] ")" ;
+//   margs      = marg { "," marg } [ "," ] ;
+//   marg       = ( expr | type | block ) [ "..." ] ;
+//
+// The parser does not know the target macro's declared parameter kinds (it
+// may live in an imported module), so it classifies each argument by syntax
+// and records that form on AST_MACRO_ARG. The checker compares the recorded
+// form with the declaration and reports MACRO-01 on a mismatch.
+// ---------------------------------------------------------------------------
+
+// Does a `[` argument contain a top-level `;`? `[T; N]` is an array type;
+// `[a, b]` and `[x]` are array literals. A bare slice type `[T]` is
+// syntactically identical to a one-element array literal, so it is recorded
+// as an expression argument and accepted by a `type` parameter at check time.
+fn bracket_has_semi(p: &pctx::Parser) -> bool {
+    let mut depth: i32 = 0;
+    let mut i: usize = p.pos;
+    while (i < p.toks.len()) {
+        let k = p.toks.get(i).kind;
+        if (k == token::TokKind::LBracket) {
+            depth += 1;
+        } else if (k == token::TokKind::RBracket) {
+            depth -= 1;
+            if (depth == 0) { return false; }
+        } else if (k == token::TokKind::Semi && depth == 1) {
+            return true;
+        } else if (k == token::TokKind::Eof) {
+            return false;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+// Is the `<` at the cursor the start of type arguments that close just before
+// a macro argument separator? This is the arg-list companion to
+// `looks_like_generic_call`, whose terminator is `(`. A bare path stays an
+// expression; it is accepted for a `type` parameter too because it spells
+// both forms.
+fn macro_arg_is_type(p: &pctx::Parser) -> bool {
+    if (pctx::at_kw(p, "fn")) { return true; }
+    if (pctx::at_kw(p, "raw")) {
+        // `raw(...)` is the raw-address expression; `raw T` is a raw pointer.
+        return pctx::peek(p, 1).kind != token::TokKind::LParen;
+    }
+    if (pctx::at(p, token::TokKind::LBracket)) {
+        return bracket_has_semi(p);
+    }
+    if (pctx::at(p, token::TokKind::Ident)
+        || pctx::at(p, token::TokKind::Keyword)) {
+        // A path followed by `<...>` that closes at an argument boundary is a
+        // type use. A bare path stays an expression; it is accepted for a
+        // `type` parameter too because it spells both forms.
+        let mut i: usize = p.pos + 1;
+        while (i < p.toks.len()
+               && p.toks.get(i).kind == token::TokKind::DColon) {
+            i += 2;   // `::` and its segment
+        }
+        if (i < p.toks.len() && p.toks.get(i).kind == token::TokKind::Lt) {
+            let saved = p.pos;
+            // Reuse the scanner from the `<` position by walking directly.
+            let mut depth: i32 = 0;
+            let mut j: usize = i;
+            while (j < p.toks.len()) {
+                let k = p.toks.get(j).kind;
+                if (k == token::TokKind::Lt) {
+                    depth += 1;
+                } else if (k == token::TokKind::Gt) {
+                    depth -= 1;
+                    if (depth == 0) {
+                        let nx = pctx::peek(p, j - saved + 1).kind;
+                        return nx == token::TokKind::Comma
+                            || nx == token::TokKind::RParen
+                            || nx == token::TokKind::Ellipsis;
+                    }
+                } else if (k == token::TokKind::Shr) {
+                    depth -= 2;
+                    if (depth <= 0) {
+                        let nx = pctx::peek(p, j - saved + 1).kind;
+                        return nx == token::TokKind::Comma
+                            || nx == token::TokKind::RParen
+                            || nx == token::TokKind::Ellipsis;
+                    }
+                } else if (k == token::TokKind::Semi || k == token::TokKind::Eof
+                           || k == token::TokKind::RBrace) {
+                    return false;
+                }
+                j += 1;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+// One argument node. `sval` records the parsed form ("expr", "type",
+// "block"); `ival` bit 1 marks a trailing `...` spread.
+fn parse_macro_arg(p: &mut pctx::Parser) -> i32 {
+    let h = pctx::node_here(p, node::AST_MACRO_ARG);
+    if (pctx::at(&*p, token::TokKind::LBrace)) {
+        node::set_sval(p.nodes, h, "block");
+        let b = pctx::parse_arg_block(p);
+        if (b < 0) { return -1; }
+        node::set_a(p.nodes, h, b);
+    } else if (macro_arg_is_type(&*p)) {
+        node::set_sval(p.nodes, h, "type");
+        let t = parse_type(p);
+        if (t < 0) { return -1; }
+        node::set_a(p.nodes, h, t);
+    } else {
+        node::set_sval(p.nodes, h, "expr");
+        let e = parse_expr(p);
+        if (e < 0) { return -1; }
+        node::set_a(p.nodes, h, e);
+    }
+    if (pctx::eat(p, token::TokKind::Ellipsis)) {
+        node::set_ival(p.nodes, h, 1);
+    }
+    pctx::end_at(p, h, pctx::prev(&*p).end);
+    return h;
+}
+
+// `#` path `(` [ args ] `)`. The cursor sits on `#`.
+export fn parse_macro_call(p: &mut pctx::Parser) -> i32 {
+    let h = pctx::node_here(p, node::AST_MACRO_CALL);
+    pctx::advance(p);   // #
+    let name = parse_path_name(p);
+    if (name == "") { return -1; }
+    node::set_sval(p.nodes, h, name);
+    if (!pctx::expect(p, token::TokKind::LParen,
+                      "add `(` after the macro name")) {
+        return -1;
+    }
+    if (!pctx::at(&*p, token::TokKind::RParen)) {
+        while (true) {
+            let a = parse_macro_arg(p);
+            if (a < 0) { return -1; }
+            node::push_kid(p.nodes, h, a);
+            if (!pctx::eat(p, token::TokKind::Comma)) { break; }
+            if (pctx::at(&*p, token::TokKind::RParen)) { break; }   // trailing comma
+        }
+    }
+    if (!pctx::expect(p, token::TokKind::RParen,
+                      "add `)` to close the macro call")) {
+        return -1;
+    }
+    pctx::end_at(p, h, pctx::prev(&*p).end);
+    return h;
+}
+
 // True when the token cannot start an expression, so a range bound is absent
 // (`a[..]`, `a[..3]`).
 fn at_mult_end(p: &pctx::Parser) -> bool {
@@ -1017,6 +1170,12 @@ export fn parse_primary(p: &mut pctx::Parser) -> i32 {
         return h;
     }
 
+    // A scoped AST macro call: `#name(args)` (§20.5.2). `#` selects the macro
+    // namespace, so a macro and a function may share a name.
+    if (pctx::at(&*p, token::TokKind::Hash)) {
+        return parse_macro_call(p);
+    }
+
     if (pctx::at(&*p, token::TokKind::LParen)) { return parse_paren(p); }
     if (pctx::at(&*p, token::TokKind::LBracket)) { return parse_array_lit(p); }
 
@@ -1035,6 +1194,6 @@ export fn parse_primary(p: &mut pctx::Parser) -> i32 {
     }
 
     pctx::syntax_stop(p, "SYN-05", "expected an expression",
-                     "An expression starts with a literal, a name, `(`, `[`, `sizeof(T)`, or `raw(...)` (§18).");
+                     "An expression starts with a literal, a name, `(`, `[`, `#macro(...)`, `sizeof(T)`, or `raw(...)`.");
     return -1;
 }

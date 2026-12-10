@@ -106,7 +106,7 @@ points at (LLVM 21 in the CI image).
 ```bash
 harmony check main.harmony              # analyses only, no codegen
 harmony --dump-ast check main.harmony   # print the parse tree
-harmony --dump-tokens main.harmony     # print the token stream
+harmony --dump-tokens main.harmony      # print the token stream
 harmony --version                      # SemVer 2.0.0 stamp from VERSION
 harmony build main.harmony -o hello    # compile to an executable
 harmony run main.harmony               # build and run

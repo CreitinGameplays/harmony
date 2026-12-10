@@ -90,6 +90,7 @@ test: harmony
 	bash tests/harmony/run.sh
 	bash tests/harmony/lexer.sh
 	bash tests/harmony/parser.sh
+	bash tests/harmony/macro.sh
 	bash tests/harmony/checker.sh
 	bash tests/harmony/error-handling.sh
 	bash tests/harmony/codegen.sh

@@ -15,7 +15,7 @@ import "../lexer/scan.hr";
 
 fn is_no_space_before(t: &str) -> bool {
     if (t == ")" || t == "]" || t == "}" || t == "," || t == ";") { return true; }
-    if (t == "." || t == "::" || t == ":") { return true; }
+    if (t == "." || t == "::" || t == ":" || t == "...") { return true; }
     return false;
 }
 
@@ -28,7 +28,7 @@ fn no_space_after_pair(prev: &str, t: &str) -> bool {
 }
 
 fn is_no_space_after(t: &str) -> bool {
-    if (t == "(" || t == "[" || t == "." || t == "::") { return true; }
+    if (t == "(" || t == "[" || t == "." || t == "::" || t == "#") { return true; }
     return false;
 }
 

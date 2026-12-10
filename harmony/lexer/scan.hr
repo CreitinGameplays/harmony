@@ -62,6 +62,10 @@ fn is_keyword(s: &str) -> bool {
     if (s == "as") { return true; }
     if (s == "sizeof") { return true; }
     if (s == "heap") { return true; }
+    // Scoped AST macros (§20.5): the declaration keyword is unconditional.
+    // The five parameter kinds (`expr`/`code`/`block`/`type`/`ident`) stay
+    // contextual -- they are ordinary identifiers outside a parameter list.
+    if (s == "macro") { return true; }
     return false;
 }
 
@@ -175,6 +179,12 @@ fn two_byte(c: &mut ctx::Ctx) -> bool {
     if (k == 22 && ctx::at(&*c, 0) == 61u8) {
         ctx::bump(c);
         k = 23;   // ..=
+    } else if (k == 22 && ctx::at(&*c, 0) == 46u8) {
+        // `...` is three bytes: `..` was recognized first, then extended so
+        // the token spells the whole ellipsis. Used by macro parameter packs
+        // and spread arguments (§20.5.3).
+        ctx::bump(c);
+        k = 24;
     }
     ctx::push(c, kind_from_code(k), ctx::spelling(&*c, start, c.pos),
               start, c.pos, line, col, 0, "");
@@ -190,6 +200,7 @@ fn kind_from_code(k: i32) -> token::TokKind {
         case 21: { return token::TokKind::DColon; }
         case 22: { return token::TokKind::Range; }
         case 23: { return token::TokKind::RangeInclusive; }
+        case 24: { return token::TokKind::Ellipsis; }
         case 28: { return token::TokKind::Shl; }
         case 29: { return token::TokKind::Shr; }
         case 32: { return token::TokKind::AndAnd; }
@@ -240,6 +251,7 @@ fn one_byte(c: &mut ctx::Ctx) -> bool {
         case 60: { k = token::TokKind::Lt; }           // <
         case 62: { k = token::TokKind::Gt; }           // >
         case 61: { k = token::TokKind::Assign; }       // =
+        case 35: { k = token::TokKind::Hash; }         // #
         default: { return false; }
     }
     ctx::bump(c);

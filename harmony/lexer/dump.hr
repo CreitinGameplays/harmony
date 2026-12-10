@@ -1,0 +1,89 @@
+// harmony/lexer/dump.hr — the `--dump-tokens` oracle (roadmap/harmony R2).
+//
+// One line per token, byte-deterministic:
+//
+//   <kind> <text>
+//
+// The kind is the parser vocabulary (`ident`, `kw`, `int`, `punct:...`,
+// `str`, …), matching harmony-base's `tokdump.c2`. Punctuation keeps its
+// exact source spelling, and a decoded integer/char carries `=value`.
+// Cooked strings are escaped so their exact bytes survive the dump.
+//
+// This exists for differential testing: the lexer must produce the same
+// stream as the documented token model, and a token-level test can now see
+// `#` and `...` without going through the parser.
+import "../../library/core/str.hr";
+import "token.hr";
+import "ctx.hr";
+
+fn hex_byte(out: &mut str::String, c: u8) {
+    let digits = "0123456789abcdef";
+    let b = digits.as_bytes();
+    out.push_byte(b[((c / 16u8) & 15u8) as usize]);
+    out.push_byte(b[(c & 15u8) as usize]);
+}
+
+fn escaped(out: &mut str::String, s: &str) {
+    out.push("\"");
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    while (i < b.len()) {
+        let c = b[i];
+        if (c == 10u8) { out.push("\\n"); }
+        else if (c == 13u8) { out.push("\\r"); }
+        else if (c == 9u8) { out.push("\\t"); }
+        else if (c == 92u8) { out.push("\\\\"); }
+        else if (c == 34u8) { out.push("\\\""); }
+        else if (c < 32u8 || c == 127u8) {
+            out.push("\\x");
+            hex_byte(*out, c);
+        } else if (c >= 128u8) {
+            // Escape each UTF-8 payload byte so the dump is terminal-neutral.
+            out.push("\\x");
+            hex_byte(*out, c);
+        } else {
+            out.push_byte(c);
+        }
+        i += 1;
+    }
+    out.push("\"");
+}
+
+// Renders the scanned stream. The caller has already scanned `lx`.
+export fn tokens(lx: &ctx::Ctx) -> str::String {
+    let mut out: str::String = str::String::make();
+    let mut i: usize = 0;
+    while (i < lx.toks.len()) {
+        let t = *lx.toks.get(i);
+        out.push(token::kind_name(t.kind));
+        out.push(" ");
+        if (t.kind == token::TokKind::Eof) {
+            out.push("<eof>");
+        } else if (t.kind == token::TokKind::Str) {
+            escaped(&mut out, t.text);
+        } else if (!token::is_word_or_literal(t.kind)) {
+            out.push("'");
+            out.push(t.text);
+            out.push("'");
+        } else {
+            escaped(&mut out, t.text);
+        }
+        if (t.kind == token::TokKind::Int || t.kind == token::TokKind::Char
+            || t.kind == token::TokKind::Byte) {
+            out.push(" =");
+            out.push_i64(t.ival);
+        }
+        if ((t.kind == token::TokKind::Int || t.kind == token::TokKind::Float)
+            && t.suffix != "") {
+            out.push(" sfx=");
+            out.push(t.suffix);
+        }
+        if (t.kind == token::TokKind::Keyword) {
+            out.push(" kw=");
+            out.push(t.text);
+        }
+        out.push("\n");
+        i += 1;
+    }
+    return out;
+}

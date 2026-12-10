@@ -29,6 +29,11 @@ struct Parser {
     panic: bool;                  // recovery mode until the next boundary
     depth: i32;                   // current recursion depth
     loop_depth: i32;              // for `break`/`continue` placement checks
+    // A macro call may take a braced block argument, so expression parsing
+    // needs the statement layer. Harmony rejects import cycles, and the
+    // expression/statement grammar is genuinely mutual, so the entry point is
+    // installed by `item::parse_program` instead of imported here.
+    block_parser: fn(&mut Parser) -> i32;
 }
 
 export fn make(nodes: &mut node::Nodes, toks: vec::Vec<token::Token>,
@@ -43,7 +48,28 @@ export fn make(nodes: &mut node::Nodes, toks: vec::Vec<token::Token>,
         .panic = false,
         .depth = 0,
         .loop_depth = 0,
+        .block_parser = missing_block_parser,
     };
+}
+
+// Never reached through the normal pipeline: `item::parse_program` installs
+// the statement layer before any token is read. The stub keeps `make` usable
+// from tests that only exercise the lexer or item entry points.
+fn missing_block_parser(p: &mut Parser) -> i32 {
+    syntax_stop(p, "ICE-01", "parser block hook missing",
+                "The parser was used without installing its block entry point.");
+    return -1;
+}
+
+// Installs the statement-layer block parser (called once by parse_program).
+export fn set_block_parser(p: &mut Parser, f: fn(&mut Parser) -> i32) {
+    p.block_parser = f;
+}
+
+// Parses one `{ ... }` macro argument through the installed hook.
+export fn parse_arg_block(p: &mut Parser) -> i32 {
+    let f = p.block_parser;
+    return f(p);
 }
 
 // ---- cursor --------------------------------------------------------------
@@ -141,6 +167,57 @@ export fn sync(p: &mut Parser) {
     while (!at(&*p, token::TokKind::Eof)) {
         if (at(&*p, token::TokKind::Semi)) { advance(p); p.panic = false; return; }
         if (at(&*p, token::TokKind::RBrace)) { p.panic = false; return; }
+        advance(p);
+    }
+    p.panic = false;
+}
+
+// True when token `i` is the keyword `kw`. Recovery uses this to look back at
+// an item head after the parser has already moved into its body.
+export fn tok_is_kw(p: &Parser, i: usize, kw: &str) -> bool {
+    if (i >= p.toks.len()) { return false; }
+    let t = p.toks.get(i);
+    return t.kind == token::TokKind::Keyword && t.text == kw;
+}
+
+// Recovery for a declaration with a balanced `{ ... }` body (a misplaced or
+// malformed `macro`). Restarts at `from` and consumes through the matching
+// `}`; the `= expr;` shorthand is skipped through its `;`. This keeps a
+// declaration's body from being reparsed as enclosing statements, which is
+// what turned one MACRO-02 into a pile of SYN-05 stops. Panic mode ends at
+// the boundary. A `from` before the cursor rewinds to the declaration head.
+export fn skip_braced_decl(p: &mut Parser, from: usize) {
+    if (from < p.pos) { p.pos = from; }
+    let mut depth: i32 = 0;
+    let mut saw_brace = false;
+    let mut shorthand = false;
+    while (!at(&*p, token::TokKind::Eof)) {
+        let k = cur(&*p).kind;
+        if (k == token::TokKind::LBrace) {
+            depth += 1;
+            saw_brace = true;
+        } else if (k == token::TokKind::RBrace) {
+            if (depth == 0) {
+                // The enclosing block's `}`; leave it for its owner.
+                p.panic = false;
+                return;
+            }
+            depth -= 1;
+            if (depth == 0 && !shorthand) {
+                advance(p);
+                p.panic = false;
+                return;
+            }
+        } else if (k == token::TokKind::Assign && depth == 0 && !saw_brace) {
+            // The declaration uses the `= expr;` shorthand. Record it before
+            // the expression's own braces (a struct literal) are seen.
+            shorthand = true;
+        } else if (k == token::TokKind::Semi && depth == 0
+                   && (shorthand || !saw_brace)) {
+            advance(p);
+            p.panic = false;
+            return;
+        }
         advance(p);
     }
     p.panic = false;

@@ -33,6 +33,7 @@ export struct Options {
     ascii: i32;                 // §16.3 glyph fallbacks
     no_color: i32;              // --no-color / NO_COLOR
     dump_ast: i32;              // --dump-ast (parse-only)
+    dump_tokens: i32;           // --dump-tokens (scan-only)
 }
 
 // ok: 1 = run, 0 = print usage, -1 = bad option.
@@ -46,6 +47,7 @@ fn usage() {
     eprintln("       harmony run   <file.harmony> [-O<level>]");
     eprintln("       harmony check <file.harmony>");
     eprintln("       harmony --dump-ast <file.harmony>   print the parse tree");
+    eprintln("       harmony --dump-tokens <file.harmony> print the token stream");
     eprintln("       harmony emit-llvm <file.harmony> [-O<level>]");
     eprintln("       harmony audit [file.harmony] [--format=json]");
     eprintln("       harmony fmt   <file.harmony>   canonical formatter");
@@ -114,6 +116,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         .ascii = 0,
         .no_color = 0,
         .dump_ast = 0,
+        .dump_tokens = 0,
     };
     if (av.len() < 2) { usage(); return ParseResult { .ok = 0, .opts = o }; }
     let mut i: usize = 1;
@@ -140,6 +143,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         if (a == "--no-color") { o.no_color = 1; i += 1; continue; }
         if (a == "--version") { o.cmd = CMD_VERSION; i += 1; continue; }
         if (a == "--dump-ast") { o.dump_ast = 1; i += 1; continue; }
+        if (a == "--dump-tokens") { o.dump_tokens = 1; i += 1; continue; }
         if (a == "emit-c") { o.cmd = CMD_EMIT_C; i += 1; continue; }
         if (a == "--sequential") { o.jobs = 1; i += 1; continue; }
         let backend = flag_value(a, "--backend=");

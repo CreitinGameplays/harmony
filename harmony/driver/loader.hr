@@ -270,7 +270,7 @@ fn collect_names(nodes: &node::Nodes, root: i32) -> StrList {
         let it = node::get(nodes, *rn.kids.get(i));
         if (it.sval != "" && (it.kind == node::AST_STRUCT || it.kind == node::AST_ENUM
             || it.kind == node::AST_CONST || it.kind == node::AST_FN
-            || it.kind == node::AST_METHODS)) {
+            || it.kind == node::AST_METHODS || it.kind == node::AST_MACRO)) {
             sl_push(&mut out, it.sval);
         }
         i += 1;
@@ -317,11 +317,20 @@ fn rename_node(nodes: &mut node::Nodes, h: i32, pre: &str,
     }
     let item = k == node::AST_STRUCT || k == node::AST_ENUM || k == node::AST_CONST
                || k == node::AST_METHODS || k == node::AST_FN
-               || k == node::AST_EXTERN_FN;
+               || k == node::AST_EXTERN_FN || k == node::AST_MACRO;
     if (item && s != "" && in_names(names, s) && !(k == node::AST_FN && in_methods)) {
         n.sval = concat(pre, s);
     }
     if (k == node::AST_CALL && n.a < 0 && n.sval != "") {
+        if (has_colons(n.sval)) {
+            if (first_in_names(names, n.sval)) { n.sval = concat(pre, n.sval); }
+        } else if (in_names(names, n.sval)) {
+            n.sval = concat(pre, n.sval);
+        }
+    }
+    // A macro call keeps its target path in `sval` (there is no path child):
+    // `#max(...)` becomes `#math::max(...)` when the macro came from `math`.
+    if (k == node::AST_MACRO_CALL && n.sval != "") {
         if (has_colons(n.sval)) {
             if (first_in_names(names, n.sval)) { n.sval = concat(pre, n.sval); }
         } else if (in_names(names, n.sval)) {

@@ -342,7 +342,7 @@ fn macro01() {
          "The parameters name what the expansion is allowed to receive,\n       so an `expr` cannot be an identifier and vice versa.",
          "#max({ a }, b)",
          "#max(a, b)",
-         "Macro support is planned; today `#` is reserved and stops.",
+         "The macro front end checks argument count and kind; expansion is\n       still pending, so a well-formed call stops with ICE-01.",
          "20.5, 16.10 Code catalogue");
 }
 
@@ -352,7 +352,7 @@ fn macro02() {
          "Statement macros, expression macros, and `-> expr` expansion\n       forms have different call syntax.",
          "#log_if(ok, msg)",
          "#log_if(ok, msg);",
-         "Macro support is planned; today `#` is reserved and stops.",
+         "Declarations and call sites parse today; expansion is pending, so\n       a well-formed call stops with ICE-01.",
          "20.5, 16.10 Code catalogue");
 }
 

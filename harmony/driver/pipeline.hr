@@ -15,6 +15,7 @@ import "../../harmony/ast/print.hr";
 import "../../harmony/lexer/token.hr";
 import "../../harmony/lexer/ctx.hr";
 import "../../harmony/lexer/scan.hr";
+import "../../harmony/lexer/dump.hr";
 import "../../harmony/parser/pctx.hr";
 import "../../harmony/parser/parse.hr";
 import "../../harmony/parser/item.hr";
@@ -463,6 +464,28 @@ fn render_diags(ds: &vec::Vec<fmt::Diag>, format: i32, all: i32,
         .format = format, .all = all, .ascii = ascii, .color = color,
     };
     diagnostics::render_all(ds, &opts);
+}
+
+// Token-stream dump: scan one module and print the exact token stream. This
+// is the `--dump-tokens` oracle advertised by README and used by the lexer
+// tests, so it deliberately stops before parsing.
+export fn dump_tokens(path: &str, format: i32, all: i32,
+                      ascii: i32, no_color: i32) -> i32 {
+    let file = sys::read_file(path);
+    if (file.ok != 0) {
+        eprintln("harmony: module not found: {}", path);
+        return process::EXIT_USAGE;
+    }
+    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut lx: ctx::Ctx = ctx::make(file.data, path);
+    scan::scan(&mut lx, &mut arena);
+    render_diags(&lx.diags, format, all, ascii, no_color);
+    if (diagnostics::stop_count(&lx.diags) != 0) {
+        return process::EXIT_STOP;
+    }
+    let text = dump::tokens(&lx);
+    print("{}", text.as_str());
+    return process::EXIT_OK;
 }
 
 // Parse-only AST dump (the legacy compiler's `--dump-ast` surface). It reads

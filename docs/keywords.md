@@ -8,19 +8,25 @@ recognizes today vs. what the spec defines.
 
 The lexer (§4) and parser (§18) are implemented (M0): the tables below are
 the vocabulary they recognize. `new` is no longer a keyword (v0.3.2): the
-heap form is the built-in `heap(x)` (docs/harmony.md §12.2).
+heap form is the built-in `heap(x)` (docs/harmony.md §12.2). The scoped AST
+macro **front end** is also implemented: `macro` declarations, `#name(...)`
+calls, `#`/`...` tokens, and `MACRO-01`/`MACRO-02` validation. Macro
+**expansion** is pending, so a well-formed call stops with the deliberate
+`ICE-01` boundary described in docs/harmony.md §20.5.
 
 ## Keywords (docs/harmony.md §4.2)
 
 | Group | Keywords |
 |---|---|
-| Declarations | `fn` `let` `mut` `const` `struct` `enum` `methods` `abilities` `copy` `export` `import` `extern` |
+| Declarations | `fn` `let` `mut` `const` `struct` `enum` `methods` `abilities` `macro` `copy` `export` `import` `extern` |
 | Control flow | `if` `else` `while` `for` `switch` `case` `default` `return` `break` `continue` |
 | Memory and safety | `unchecked` `raw` `self` |
 | Literals and operators | `true` `false` `as` `sizeof` `heap` |
-| Contextual | `life` — keyword only in generic lists (`<life a>`) and types (`&life(a) T`, `Words<life(a)>`) |
+| Contextual | `life` — keyword only in generic lists (`<life a>`) and types (`&life(a) T`, `Words<life(a)>`); `expr` `code` `block` `type` `ident` — only as macro parameter kinds (§20.5) |
 
-`life` is contextual so `player.life -= 1;` still compiles (§4.2).
+`life` is contextual so `player.life -= 1;` still compiles (§4.2). The five
+macro parameter-kind words are contextual too: they are ordinary identifiers
+everywhere except after the `:` in a macro parameter list.
 `heap` is a built-in **form** like `sizeof` (§12.2), not a general keyword:
 `heap(x)` is a primary expression.
 
@@ -29,7 +35,7 @@ heap form is the built-in `heap(x)` (docs/harmony.md §12.2).
 `extern fn` without one is a syntax error — and `"C"` is the only ABI the
 backend implements (`FFI-01` for any other name).
 
-**Reserved for the future:** `async` `await` `macro`. (`abilities` became a declaration keyword in v1 — docs/harmony.md §6.9. `try` was dropped: v1 early exit is an `else` clause. `macro` is reserved for the future scoped AST macro design in docs/harmony.md §20.5 — design only, no implementation.)
+**Reserved for the future:** `async` `await`. (`abilities` became a declaration keyword in v1 — docs/harmony.md §6.9. `try` was dropped: v1 early exit is an `else` clause. `macro` is now a declaration keyword for the scoped AST macro front end in docs/harmony.md §20.5; expansion is still pending.)
 Dropped reservations: `spawn`, `send` (concurrency uses ordinary method-style
 names), `trait` (the v1 trait-like feature is spelled `abilities`, see
 docs/harmony.md §20.4), and `try` (v1 early exit is an `else` clause, §20.3
@@ -57,8 +63,9 @@ a `NAME-02` translation hint): `unsafe` `impl` `match` `trait` `pub` `use`
 | `fnptr(name)` | v1 compiler intrinsic: address of a declared function as `raw u8`, used for thread entries; the archived v0 `harmony-base` did not parse it |
 | `else` (on a simple statement) | v1 final-compiler clause: `let x = f() else return;`, `x = f() else (e) { ... };`, `f() else trap("...");`. Only `Maybe`/`Outcome`; see FLOW-01/02/03 |
 | named payload / struct pattern | v1 final compiler: `enum E { V { f: T } }`, `E::V { .f = x }`, and `case V { f: p }:` / `case S { f: p }:` in `switch` |
-| future `#` / `...` | reserved tokens for §20.5 macros: `#name(...)` invocation, `items: expr...` packs and `pack...` spreads; not implemented in v1 |
-| future contextual `expr` `code` `block` `type` `ident` | macro parameter kinds in §20.5, only after `:` in a macro parameter list; not implemented in v1 |
+| `macro` declaration | `macro name(params) { ... }`, `macro name(params) -> expr { ... }`, `macro name(params) = expr;` (§20.5 front end; expansion pending) |
+| `#` / `...` | macro call prefix and variadic pack/spread markers: `#name(...)`, `items: expr...`, `pack...` (§20.5 front end; expansion pending) |
+| `expr` `code` `block` `type` `ident` | macro parameter kinds, only after `:` in a macro parameter list (§20.5 front end; expansion pending) |
 | `str::from_parts(p, len)` | the `str` lang item (§19.8.9): build a `&str` from owned bytes + length; needs `unchecked` because the pointer is unchecked. Used by `library/core`'s `String::as_str`. |
 | `Type::make()` | constructor convention (a named `make`, not a keyword) |
 

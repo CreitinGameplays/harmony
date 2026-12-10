@@ -41,6 +41,15 @@ const AST_TYPE_FN: i32 = 26;
 // v1: an `abilities Name { ... }` declaration. `sval` is the ability name and
 // `kids2` holds the required method signatures (bodyless AST_FN nodes).
 const AST_ABILITIES: i32 = 27;
+// Scoped AST macro front end (§20.5). A declaration's `sval` is its name,
+// `ival` bit 1 records `export`, bit 2 records that it yields a value
+// (`-> expr` or the `= expr;` shorthand), `kids` holds AST_MPARAM nodes, and
+// `a` holds the body block. A parameter's `sval` is its name, `sfx` its kind
+// word (`expr`, `code`, `block`, `type`, `ident`), and `ival` bit 1 marks a
+// `...` pack. Invocations are AST_MACRO_CALL with `sval` = path and `kids` of
+// AST_MACRO_ARG (form in `sval`, spread in `ival` bit 1).
+const AST_MACRO: i32 = 28;
+const AST_MPARAM: i32 = 29;
 const AST_BLOCK: i32 = 30;
 const AST_LET: i32 = 31;
 const AST_ASSIGN: i32 = 32;
@@ -79,6 +88,8 @@ const AST_DEREF: i32 = 67;
 const AST_HEAP: i32 = 68;
 const AST_SIZEOF: i32 = 69;
 const AST_RAW_EXPR: i32 = 70;
+const AST_MACRO_CALL: i32 = 71;
+const AST_MACRO_ARG: i32 = 72;
 const AST_PAT_WILD: i32 = 80;
 const AST_PAT_LIT: i32 = 81;
 const AST_PAT_BIND: i32 = 82;
@@ -325,6 +336,8 @@ export fn kind_name(kind: i32) -> &str {
     if (kind == AST_TYPE_RAW) { return "type-raw"; }
     if (kind == AST_TYPE_FN) { return "type-fn"; }
     if (kind == AST_ABILITIES) { return "abilities"; }
+    if (kind == AST_MACRO) { return "macro"; }
+    if (kind == AST_MPARAM) { return "mparam"; }
     if (kind == AST_BLOCK) { return "block"; }
     if (kind == AST_LET) { return "let"; }
     if (kind == AST_ASSIGN) { return "assign"; }
@@ -359,6 +372,8 @@ export fn kind_name(kind: i32) -> &str {
     if (kind == AST_HEAP) { return "heap"; }
     if (kind == AST_SIZEOF) { return "sizeof"; }
     if (kind == AST_RAW_EXPR) { return "raw-expr"; }
+    if (kind == AST_MACRO_CALL) { return "macro-call"; }
+    if (kind == AST_MACRO_ARG) { return "macro-arg"; }
     if (kind == AST_PAT_WILD) { return "pat-wild"; }
     if (kind == AST_PAT_LIT) { return "pat-lit"; }
     if (kind == AST_PAT_BIND) { return "pat-bind"; }

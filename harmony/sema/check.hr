@@ -57,6 +57,7 @@ export struct Checker {
     gen_fns: vec::Vec<i32>;     // generic function templates
     gen_tys: vec::Vec<i32>;     // generic type templates
     ability_decls: vec::Vec<i32>;   // v1: ability declaration handles
+    macros: vec::Vec<i32>;          // scoped AST macro declarations (§20.5)
     inst_names: vec::Vec<str::String>; // type-instance reuse: mangled name
     inst_bases: vec::Vec<str::String>; // template base name
     inst_ids: vec::Vec<i32>;    // the instance type id
@@ -91,6 +92,7 @@ export fn make(nodes: node::Nodes, path: &str) -> Checker {
         .gen_fns = vec::Vec<i32>::make(),
         .gen_tys = vec::Vec<i32>::make(),
         .ability_decls = vec::Vec<i32>::make(),
+        .macros = vec::Vec<i32>::make(),
         .inst_names = vec::Vec<str::String>::make(),
         .inst_bases = vec::Vec<str::String>::make(),
         .inst_ids = vec::Vec<i32>::make(),
@@ -3415,6 +3417,295 @@ fn check_sizeof(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
     return types::TY_USIZE;
 }
 
+// ---- scoped AST macros (§20.5, front end) ---------------------------------
+//
+// This milestone parses and validates macro declarations and call sites but
+// does not expand them. A well-formed call stops with ICE-01 so no program can
+// silently observe a call that was never lowered. Diagnostics take priority:
+// a malformed call is MACRO-01/MACRO-02/NAME-01 without the ICE.
+
+fn find_macro(c: &Checker, name: &str) -> i32 {
+    let mut i: usize = 0;
+    while (i < c.macros.len()) {
+        let h = *c.macros.get(i);
+        if (node::get(&c.nodes, h).sval == name) { return h; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn macro_ident_spelling(s: &str) -> bool {
+    if (s == "") { return false; }
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    while (i < s.len()) {
+        let c = b[i];
+        if (c >= 128u8) { i += 1; continue; }
+        if (i == 0) {
+            if (!str::is_ident_start(c)) { return false; }
+        } else if (!str::is_ident_cont(c)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+// Is this argument node a type spelling? A bare path is both an expression
+// and a type spelling, so it is accepted here; the expander will interpret
+// the same node according to the declared parameter kind.
+fn macro_arg_is_type_node(c: &Checker, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&c.nodes, h);
+    if (n.kind == node::AST_TYPE_NAME) { return true; }
+    if (n.kind == node::AST_TYPE_REF) { return true; }
+    if (n.kind == node::AST_TYPE_ARRAY) { return true; }
+    if (n.kind == node::AST_TYPE_SLICE) { return true; }
+    if (n.kind == node::AST_TYPE_UNIT) { return true; }
+    if (n.kind == node::AST_TYPE_RAW) { return true; }
+    if (n.kind == node::AST_TYPE_FN) { return true; }
+    // The parser records `&T` as a borrow expression and `[T]` as a
+    // one-element array literal (the two spellings are ambiguous without the
+    // declaration). Both are plausible type syntax.
+    if (n.kind == node::AST_BORROW) { return true; }
+    if (n.kind == node::AST_UNIT_LIT) { return true; }
+    if (n.kind == node::AST_ARRAY_LIT) {
+        if (n.a >= 0) { return true; }          // `[T; N]` shape
+        if (n.kids.len() == 1) { return true; } // `[T]` shape
+    }
+    return false;
+}
+
+// Can this argument satisfy a `type` parameter?
+fn macro_accepts_type(c: &Checker, arg: &node::Node) -> bool {
+    if (arg.sval == "type") { return true; }
+    if (arg.sval != "expr") { return false; }
+    if (macro_arg_is_type_node(c, arg.a)) { return true; }
+    // A bare path parses as an expression but also spells a type name.
+    if (arg.a >= 0) {
+        let an = node::get(&c.nodes, arg.a);
+        if (an.kind == node::AST_PATH) {
+            return an.kids.len() == 0 && an.a < 0;
+        }
+    }
+    return false;
+}
+
+// Can this argument satisfy an `expr` or `code` parameter?
+fn macro_accepts_expr(c: &Checker, arg: &node::Node) -> bool {
+    if (arg.sval == "block") { return false; }
+    if (arg.sval == "expr") { return true; }
+    // A bare type path was classified as type syntax; it is also a valid
+    // expression path when it has no generic arguments.
+    if (arg.a >= 0) {
+        let an = node::get(&c.nodes, arg.a);
+        if (an.kind == node::AST_TYPE_NAME) { return an.kids.len() == 0; }
+    }
+    return false;
+}
+
+fn macro_accepts_ident(c: &Checker, arg: &node::Node) -> bool {
+    if (arg.sval != "expr" && arg.sval != "type") { return false; }
+    if (arg.a < 0) { return false; }
+    let an = node::get(&c.nodes, arg.a);
+    if (an.kind != node::AST_PATH && an.kind != node::AST_TYPE_NAME) { return false; }
+    if (an.kids.len() > 0 || an.a >= 0) { return false; }
+    if (has_colons(an.sval)) { return false; }
+    return macro_ident_spelling(an.sval);
+}
+
+fn macro_accepts_block(arg: &node::Node) -> bool {
+    return arg.sval == "block";
+}
+
+fn macro_param_desc(c: &Checker, mh: i32) -> str::String {
+    let mut s: str::String = str::String::make();
+    let m = node::get(&c.nodes, mh);
+    let mut i: usize = 0;
+    while (i < m.kids.len()) {
+        if (i > 0) { s.push(", "); }
+        let p = node::get(&c.nodes, *m.kids.get(i));
+        s.push(p.sfx);
+        if ((p.ival & 1) != 0) { s.push("..."); }
+        i += 1;
+    }
+    return s;
+}
+
+fn macro_arg_problem(c: &Checker, arg: &node::Node, kind: &str) -> bool {
+    if (kind == "expr") { return !macro_accepts_expr(c, arg); }
+    if (kind == "code") { return !macro_accepts_expr(c, arg); }
+    if (kind == "block") { return !macro_accepts_block(arg); }
+    if (kind == "type") { return !macro_accepts_type(c, arg); }
+    if (kind == "ident") { return !macro_accepts_ident(c, arg); }
+    return true;
+}
+
+// Validates a macro declaration and registers it in the macro namespace. The
+// body is deliberately not checked: its parameters are not runtime values,
+// and expansion is the second half of §20.5.
+// TODO: extend this to validate the body during expansion (scoped `return`,
+// pack-unrolled `for`, call forwarding) once the stage-3.5 expander exists.
+fn register_macro(c: &mut Checker, h: i32) {
+    let n = node::get(&c.nodes, h);
+    if (find_macro(&*c, n.sval) >= 0) {
+        let mut s: str::String = str::String::make();
+        s.push("the macro `");
+        s.push(n.sval);
+        s.push("` is already declared in this scope");
+        add_diag(c, "NAME-03", "macro already declared", s.as_str(), h);
+        return;
+    }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        let p = node::get(&c.nodes, *n.kids.get(i));
+        if ((p.ival & 1) != 0 && i + 1 != n.kids.len()) {
+            let mut s: str::String = str::String::make();
+            s.push("the pack `");
+            s.push(p.sval);
+            s.push("...` must be the last parameter");
+            add_diag(c, "MACRO-02", "a macro pack must come last",
+                     s.as_str(), *n.kids.get(i));
+            return;
+        }
+        let mut j: usize = 0;
+        while (j < i) {
+            let q = node::get(&c.nodes, *n.kids.get(j));
+            if (q.sval == p.sval) {
+                let mut s: str::String = str::String::make();
+                s.push("the parameter `");
+                s.push(p.sval);
+                s.push("` is already used in this macro");
+                add_diag(c, "NAME-03", "macro parameter already used",
+                         s.as_str(), *n.kids.get(i));
+                return;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    c.macros.push(h);
+}
+
+// Validates `#name(args)` against the macro's declared parameters. `stmt_pos`
+// is true when the call is the whole expression of an expression statement;
+// only statement macros require that position.
+fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
+    let n = node::get(&c.nodes, h);
+    let mh = find_macro(&*c, n.sval);
+    if (mh < 0) {
+        let mut s: str::String = str::String::make();
+        s.push("no macro named `");
+        s.push(n.sval);
+        s.push("` in scope");
+        add_diag(c, "NAME-01", "unknown macro", s.as_str(), h);
+        return types::TY_INVALID;
+    }
+    let m = node::get(&c.nodes, mh);
+    let params = m.kids.len();
+    let mut has_pack = false;
+    if (params > 0) {
+        let last = node::get(&c.nodes, *m.kids.get(params - 1));
+        if ((last.ival & 1) != 0) { has_pack = true; }
+    }
+    let mut fixed: usize = params;
+    if (has_pack && fixed > 0) { fixed = params - 1; }
+    let argc = n.kids.len();
+    let mut bad = false;
+    if ((has_pack && argc < fixed) || (!has_pack && argc != fixed)) {
+        let mut s: str::String = str::String::make();
+        s.push("macro `");
+        s.push(n.sval);
+        s.push("` takes ");
+        if (has_pack) {
+            s.push("at least ");
+            s.push_i64(fixed as i64);
+        } else {
+            s.push_i64(params as i64);
+        }
+        s.push(" argument(s)");
+        if (params > 0) {
+            s.push(": ");
+            let desc = macro_param_desc(&*c, mh);
+            s.push(desc.as_str());
+        }
+        s.push("; this call passes ");
+        s.push_i64(argc as i64);
+        add_diag(c, "MACRO-01", "wrong macro argument count", s.as_str(), h);
+        bad = true;
+    } else {
+        let mut i: usize = 0;
+        while (i < argc) {
+            let mut pi: usize = i;
+            if (has_pack && pi >= fixed) { pi = params - 1; }
+            let p = node::get(&c.nodes, *m.kids.get(pi));
+            let arg_h = *n.kids.get(i);
+            let arg = node::get(&c.nodes, arg_h);
+            let spread = (arg.ival & 1) != 0;
+            // A trailing `...` is only meaningful for a parameter declared as
+            // a pack. Being merely the last parameter is not enough: an
+            // ordinary `macro m(a: expr)` must not accept `#m(1...)`.
+            if (spread && (p.ival & 1) == 0) {
+                let mut s: str::String = str::String::make();
+                s.push("only a `...` pack parameter accepts a spread argument; argument ");
+                s.push_i64(i as i64 + 1);
+                s.push(" to `#");
+                s.push(n.sval);
+                s.push("` is not a pack");
+                add_diag(c, "MACRO-01", "spread argument needs a pack",
+                         s.as_str(), arg_h);
+                bad = true;
+                break;
+            }
+            if (macro_arg_problem(&*c, &arg, p.sfx)) {
+                let mut s: str::String = str::String::make();
+                s.push("argument ");
+                s.push_i64(i as i64 + 1);
+                s.push(" to `#");
+                s.push(n.sval);
+                s.push("` must be `");
+                s.push(p.sfx);
+                s.push("`");
+                if (p.sfx == "block") {
+                    s.push(": write a braced statement block `{ ... }`");
+                } else if (p.sfx == "ident") {
+                    s.push(": write a bare name");
+                } else if (p.sfx == "type") {
+                    s.push(": write a type such as `i32` or `Vec<u8>`");
+                } else {
+                    s.push(": write an expression");
+                }
+                add_diag(c, "MACRO-01", "wrong macro argument kind",
+                         s.as_str(), arg_h);
+                bad = true;
+                break;
+            }
+            i += 1;
+        }
+    }
+    let yields = (m.ival & 2) != 0;
+    if (!bad && !yields && stmt_pos == 0) {
+        let mut s: str::String = str::String::make();
+        s.push("`#");
+        s.push(n.sval);
+        s.push("(...)` returns no value, so it cannot be used inside an expression; call it as `#");
+        s.push(n.sval);
+        s.push("(...);` on its own line");
+        add_diag(c, "MACRO-02", "statement macro used as an expression",
+                 s.as_str(), h);
+        bad = true;
+    }
+    if (bad) { return types::TY_INVALID; }
+    // A valid call reaches the stop that marks the boundary of this
+    // milestone. Expansion (hygiene, lazy code/block arguments, packs,
+    // provenance, depth limit) is the second half of the scoped AST macro
+    // work and is not implemented yet.
+    // TODO: replace this deliberate ICE with the stage-3.5 expander (§20.5).
+    add_diag(c, "ICE-01", "macro expansion is not implemented yet",
+             "This macro call is well formed, but the front end stops here: expansion lands with the second half of the scoped AST macro work.", h);
+    return types::TY_INVALID;
+}
+
 // The expression dispatcher. Every path stamps Node.ty.
 export fn check_expr(c: &mut Checker, h: i32) -> i32 {
     if (h < 0) { return types::TY_UNIT; }
@@ -3468,6 +3759,8 @@ export fn check_expr(c: &mut Checker, h: i32) -> i32 {
     } else if (k == node::AST_BLOCK) {
         check_stmt_block(c, h);
         t = types::TY_UNIT;
+    } else if (k == node::AST_MACRO_CALL) {
+        t = check_macro_call(c, h, 0);
     } else {
         add_diag(c, "TYPE-05", "unsupported expression",
                  "This expression form is not supported yet.", h);
@@ -4285,6 +4578,13 @@ fn check_stmt(c: &mut Checker, h: i32) {
         }
     } else if (k == node::AST_EXPR_STMT) {
         if (n.c >= 0) { check_expr_stmt_else(c, h, &n); return; }
+        // A macro call that is the whole statement is in statement position;
+        // this is what distinguishes `#log(...);` from `let x = #log(...)`.
+        if (n.a >= 0 && node::get(&c.nodes, n.a).kind == node::AST_MACRO_CALL) {
+            let t = check_macro_call(c, n.a, 1);
+            set_ty(c, h, t);
+            return;
+        }
         let t = check_expr(c, n.a);
         set_ty(c, h, t);
     } else if (k == node::AST_BLOCK) {
@@ -5041,6 +5341,7 @@ export fn check_program(c: &mut Checker, program: i32) -> i32 {
         if (n.kind == node::AST_EXTERN_FN) { register_extern(c, h); }
         if (n.kind == node::AST_CONST) { register_const(c, h); }
         if (n.kind == node::AST_METHODS) { register_methods(c, h); }
+        if (n.kind == node::AST_MACRO) { register_macro(c, h); }
         i += 1;
     }
     // Ability names on generic type parameters are checked here as well;

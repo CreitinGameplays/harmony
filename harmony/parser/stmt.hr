@@ -552,10 +552,14 @@ export fn parse_block(p: &mut pctx::Parser) -> i32 {
         let before = p.pos;
         let s = parse_stmt(p);
         if (s < 0) {
-            // Recovery: skip to the next `;` (consumed) or to this block's
-            // `}`/EOF, then keep going. If the cursor did not move, step one
-            // token to guarantee progress.
-            pctx::sync(p);
+            // A misplaced `macro` declaration owns a balanced body; skip the
+            // whole declaration so its statements are not reparsed as this
+            // block's statements. Everything else keeps the `;`/`}` recovery.
+            if (pctx::at_kw(&*p, "macro")) {
+                pctx::skip_braced_decl(p, p.pos);
+            } else {
+                pctx::sync(p);
+            }
             p.panic = false;
             if (p.pos == before) { pctx::advance(p); }
             continue;
@@ -571,6 +575,15 @@ export fn parse_block(p: &mut pctx::Parser) -> i32 {
 
 fn parse_stmt_core(p: &mut pctx::Parser) -> i32 {
     let start = pctx::cur(&*p).start;
+
+    // Macro declarations are top-level items only (§20.5.2). Catching the
+    // keyword here gives the documented MACRO-02 instead of a parse error
+    // about a missing expression.
+    if (pctx::at_kw(&*p, "macro")) {
+        pctx::syntax_stop(p, "MACRO-02", "macros are top-level only",
+                         "Move the `macro` declaration out of the block; macros cannot be declared inside a function or a loop.");
+        return -1;
+    }
 
     if (pctx::at_kw(&*p, "let")) { return parse_let(p); }
 

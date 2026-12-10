@@ -179,6 +179,121 @@ export fn parse_generics(p: &mut pctx::Parser, onto: i32) -> bool {
     return true;
 }
 
+// `macro` ID "(" [ mparams ] ")" macro_body (§20.5.2).
+//
+// The four declaration forms share one node:
+//   macro log(...) { ... }              statement macro
+//   macro max(...) -> expr { ... }      expression macro
+//   macro square(...) = expr;           expression shorthand
+//   macro vec(...: expr...) -> expr {}  variadic expression macro
+//
+// A parameter's kind is contextual: `expr`/`code`/`block`/`type`/`ident` are
+// ordinary identifiers everywhere except after the `:` here. `ival` bit 1 is
+// `export`, bit 2 says the macro yields a value, and `a` is the body block.
+fn mparam_kind_ok(s: &str) -> bool {
+    if (s == "expr") { return true; }
+    if (s == "code") { return true; }
+    if (s == "block") { return true; }
+    if (s == "type") { return true; }
+    if (s == "ident") { return true; }
+    return false;
+}
+
+export fn parse_macro(p: &mut pctx::Parser, is_export: i64,
+                      start: usize) -> i32 {
+    pctx::advance(p);   // macro
+    if (!pctx::at(&*p, token::TokKind::Ident)) {
+        pctx::syntax_stop(p, "SYN-05", "a macro needs a name",
+                         "`macro name(params) { body }`.");
+        return -1;
+    }
+    let h = pctx::node_at(p, node::AST_MACRO, start);
+    node::set_sval(p.nodes, h, pctx::cur_word(p));
+    node::set_ival(p.nodes, h, is_export);
+    pctx::advance(p);
+    if (!pctx::expect(p, token::TokKind::LParen,
+                      "add `(` after the macro name")) {
+        return -1;
+    }
+    if (!pctx::at(&*p, token::TokKind::RParen)) {
+        while (true) {
+            if (!pctx::at(&*p, token::TokKind::Ident)) {
+                pctx::syntax_stop(p, "SYN-05", "a macro parameter needs a name",
+                                 "`name: expr`, `name: code`, `name: block`, `name: type`, or `name: ident`.");
+                return -1;
+            }
+            let ph = pctx::node_here(p, node::AST_MPARAM);
+            node::set_sval(p.nodes, ph, pctx::cur_word(p));
+            pctx::advance(p);
+            if (!pctx::expect(p, token::TokKind::Colon,
+                              "add `:` between the parameter name and its kind")) {
+                return -1;
+            }
+            if (!pctx::at(&*p, token::TokKind::Ident)
+                || !mparam_kind_ok(pctx::cur_word(p))) {
+                pctx::syntax_stop(p, "SYN-05", "a macro parameter needs a kind",
+                                 "Kinds are `expr`, `code`, `block`, `type`, or `ident`.");
+                return -1;
+            }
+            node::set_sfx(p.nodes, ph, pctx::cur_word(p));
+            pctx::advance(p);
+            if (pctx::eat(p, token::TokKind::Ellipsis)) {
+                node::set_ival(p.nodes, ph, 1);   // a variadic pack
+            }
+            pctx::end_at(p, ph, pctx::prev(&*p).end);
+            node::push_kid(p.nodes, h, ph);
+            if (!pctx::eat(p, token::TokKind::Comma)) { break; }
+            if (pctx::at(&*p, token::TokKind::RParen)) { break; }   // trailing comma
+        }
+    }
+    if (!pctx::expect(p, token::TokKind::RParen,
+                      "add `)` to close the macro parameters")) {
+        return -1;
+    }
+    let mut flags: i64 = is_export;
+    if (pctx::at(&*p, token::TokKind::Arrow)) {
+        pctx::advance(p);
+        // `expr` is a contextual marker here, not a type name.
+        if (!pctx::at(&*p, token::TokKind::Ident) || pctx::cur_word(p) != "expr") {
+            pctx::syntax_stop(p, "SYN-05", "`->` needs the word `expr`",
+                             "An expression macro is written `macro name(...) -> expr { ... }`.");
+            return -1;
+        }
+        pctx::advance(p);
+        flags = flags | 2;
+        let body = stmt::parse_block(p);
+        if (body < 0) { return -1; }
+        node::set_a(p.nodes, h, body);
+    } else if (pctx::at(&*p, token::TokKind::Assign)) {
+        // `= expr;` is sugar for `-> expr { return expr; }`. Normalize the
+        // body now so later stages only see the braced form.
+        pctx::advance(p);
+        let e = parse::parse_expr(p);
+        if (e < 0) { return -1; }
+        flags = flags | 2;
+        let en = node::get(&*p.nodes, e);
+        let body = pctx::node_at(p, node::AST_BLOCK, en.start);
+        let ret = pctx::node_at(p, node::AST_RETURN, en.start);
+        node::set_a(p.nodes, ret, e);
+        pctx::end_at(p, ret, en.end);
+        node::push_kid(p.nodes, body, ret);
+        if (!pctx::expect_semi(p)) { return -1; }
+        pctx::end_at(p, body, pctx::prev(&*p).end);
+        node::set_a(p.nodes, h, body);
+    } else if (pctx::at(&*p, token::TokKind::LBrace)) {
+        let body = stmt::parse_block(p);
+        if (body < 0) { return -1; }
+        node::set_a(p.nodes, h, body);
+    } else {
+        pctx::syntax_stop(p, "SYN-05", "a macro needs a body",
+                         "Add `{ ... }`, `-> expr { ... }`, or `= expr;`.");
+        return -1;
+    }
+    node::set_ival(p.nodes, h, flags);
+    pctx::end_at(p, h, pctx::prev(&*p).end);
+    return h;
+}
+
 // [copy] struct ID [generics] { { field } }
 export fn parse_struct(p: &mut pctx::Parser, is_copy: i64, start: usize) -> i32 {
     pctx::advance(p);   // struct
@@ -450,6 +565,14 @@ export fn parse_methods(p: &mut pctx::Parser) -> i32 {
            && !pctx::at(&*p, token::TokKind::Eof)) {
         let mut is_export: i64 = 0;
         if (pctx::eat_kw(p, "export")) { is_export = 1; }
+        if (pctx::at_kw(&*p, "macro")) {
+            pctx::syntax_stop(p, "MACRO-02", "macros are top-level only",
+                             "A macro cannot be declared inside a methods block; move it to the module's top level.");
+            // Skip the declaration's balanced body and keep checking the rest
+            // of the methods block instead of abandoning the whole item.
+            pctx::skip_braced_decl(p, p.pos);
+            continue;
+        }
         if (!pctx::at_kw(&*p, "fn")) {
             pctx::syntax_stop(p, "SYN-05", "only `fn` declarations live in a methods block",
                              "A methods block holds `[export] fn name(...) { ... }` (§6.6).");
@@ -532,6 +655,11 @@ fn parse_item(p: &mut pctx::Parser, is_export: i64) -> i32 {
         if (!pctx::expect_semi(p)) { return -1; }
         pctx::end_at(p, h, pctx::prev(&*p).end);
         return h;
+    }
+
+    // macro name(params) { ... } — scoped AST macro declaration (§20.5).
+    if (pctx::at_kw(&*p, "macro")) {
+        return parse_macro(p, is_export, start);
     }
 
     // unchecked("reason") fn ... — an unchecked function (§13.1). The
@@ -633,6 +761,10 @@ fn parse_item(p: &mut pctx::Parser, is_export: i64) -> i32 {
 // failed item skips to the next `;` (or `}`/EOF) and keeps going, so several
 // syntax errors are reported in one run.
 export fn parse_program(p: &mut pctx::Parser) -> i32 {
+    // The macro grammar makes expressions and blocks mutually recursive:
+    // a `#name(...)` argument may be a braced block. Install the statement
+    // layer once, before any item is parsed.
+    pctx::set_block_parser(p, stmt::parse_block);
     let h = pctx::node_here(p, node::AST_PROGRAM);
     while (!pctx::at(&*p, token::TokKind::Eof)) {
         let before = p.pos;
@@ -640,7 +772,18 @@ export fn parse_program(p: &mut pctx::Parser) -> i32 {
         if (pctx::eat_kw(p, "export")) { is_export = 1; }
         let it = parse_item(p, is_export);
         if (it < 0) {
-            pctx::sync(p);
+            // A failed `macro` (or `export macro`) still owns a balanced body.
+            // Rewind to its head and skip the declaration so a mistake in the
+            // header or body cannot cascade through the rest of the module.
+            let mut macro_head = pctx::tok_is_kw(&*p, before, "macro");
+            if (!macro_head && pctx::tok_is_kw(&*p, before, "export")) {
+                macro_head = pctx::tok_is_kw(&*p, before + 1, "macro");
+            }
+            if (macro_head) {
+                pctx::skip_braced_decl(p, before);
+            } else {
+                pctx::sync(p);
+            }
             p.panic = false;
             if (p.pos == before) { pctx::advance(p); }
             continue;

@@ -607,13 +607,16 @@ The R6 byte-diff found ten rewrite-only bugs, all fixed at the source:
       `abilities-struct` plus five rejections.
 - [ ] No v1 compiler features remain. Channels (§19.8.8) are future work; the
   current primitive is a `Share<T>` box plus `join`.
-- [ ] **Scoped AST macros (future): design documented, not implemented.**
-  docs/harmony.md §20.5 records the planned model: expansion at stage 3.5,
-  `#name(...)` calls with `#` and `...` as reserved tokens, contextual
-  `expr`/`code`/`block`/`type`/`ident` parameter kinds, hygienic scopes with
-  provenance for caller-origin `return`/`break`/`continue`, variadic packs,
-  and `MACRO-01..04`. No compiler stage expands macros today; `macro` stays
-  reserved and no v1 test covers it.
+- [ ] **Scoped AST macros (§20.5): front end implemented, expansion pending.**
+  The lexer emits `#` and `...`; all four declaration forms, contextual
+  `expr`/`code`/`block`/`type`/`ident` parameter kinds, packs, `#path(...)`
+  calls, module qualification, and the `MACRO-01`/`MACRO-02` (plus
+  `NAME-01`/`NAME-03`) diagnostics are implemented. A well-formed call stops
+  at a deliberate `ICE-01` marked `// TODO`. The remaining half is stage-3.5
+  expansion: hygienic scopes, lazy `code`/`block` arguments, pack
+  unrolling/spread, provenance for caller-origin `return`/`break`/`continue`,
+  and the depth limit (`MACRO-03`/`MACRO-04`). `tests/harmony/macro.sh` covers
+  the front end.
 
 `tests/harmony-final/v1.sh` runs the batch: twenty-five accepted programs,
 twenty-one rejections (guards, `fnptr`, the thread capability, four `else`/FLOW

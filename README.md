@@ -14,7 +14,7 @@ working compiler for it.
 ## Versioning
 
 [Semantic Versioning 2.0.0](https://semver.org/), with **rolling support
-only**: no bugfix backports to previous branches. The current version is in
+only**. The current version is in
 the root `VERSION` file:
 
 ```

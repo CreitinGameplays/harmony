@@ -88,13 +88,18 @@ fn is_ref_ty(c: &check::Checker, ty: i32) -> bool {
     return types::is_ref(&c.types, ty);
 }
 
+fn decl_name(n: &node::Node) -> &str {
+    if (n.disp != "") { return n.disp; }
+    return n.sval;
+}
+
 fn collect(b: &mut Loans, c: &check::Checker, h: i32) {
     if (h < 0) { return; }
     let n = node::get(&c.nodes, h);
     if (n.kind == node::AST_LET || n.kind == node::AST_PAT_BIND) {
-        add_place(b, h, n.sval, n.ty);
+        add_place(b, h, decl_name(&n), n.ty);
     } else if (n.kind == node::AST_FOR && n.sval != "") {
-        add_place(b, h, n.sval, n.ty);
+        add_place(b, h, decl_name(&n), n.ty);
     }
     collect(b, c, n.a);
     collect(b, c, n.b);
@@ -480,6 +485,8 @@ fn instr(b: &mut Loans, c: &mut check::Checker, ins: &cfg::Instr,
 fn live_use_expr(b: &Loans, c: &check::Checker, h: i32, row: &mut vec::Vec<i32>) {
     if (h < 0) { return; }
     let n = node::get(&c.nodes, h);
+    // Expansion bodies are real CFG statements now; do not walk them twice.
+    if (n.kind == node::AST_MACRO_EXPAND || n.kind == node::AST_ERROR) { return; }
     if (n.kind == node::AST_PATH && n.target >= 0 && is_ref_ty(&*c, n.ty)) {
         let ri = find_ref(&*b, n.target);
         if (ri >= 0) { row.set(ri as usize, 1); }

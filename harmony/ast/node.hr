@@ -90,6 +90,17 @@ const AST_SIZEOF: i32 = 69;
 const AST_RAW_EXPR: i32 = 70;
 const AST_MACRO_CALL: i32 = 71;
 const AST_MACRO_ARG: i32 = 72;
+// Stage 3.5 expansion results (§20.5). `AST_SPREAD` is an ordinary call
+// argument written `expr...` and is spliced by the expander. `AST_MACRO_EXPAND`
+// is the inline scoped block that replaces a macro call: `a` is the body,
+// `kids` the eager `expr` argument bindings, `target` the macro declaration,
+// and `ival` bit 1 says the expansion is a statement macro. `AST_MACRO_RETURN`
+// is a scoped macro `return`: `a` is its value (or -1) and `target` the call
+// site whose expansion it exits. `AST_ERROR` is the expander's recovery node.
+const AST_SPREAD: i32 = 73;
+const AST_MACRO_EXPAND: i32 = 74;
+const AST_MACRO_RETURN: i32 = 75;
+const AST_ERROR: i32 = 76;
 const AST_PAT_WILD: i32 = 80;
 const AST_PAT_LIT: i32 = 81;
 const AST_PAT_BIND: i32 = 82;
@@ -115,6 +126,13 @@ struct Node {
     line: u32;       // 1-based, resolved from `start` by the loader
     col: u32;        // 0-based
     ty: i32;
+    // Macro provenance (§20.5 rule 1). Every node produced by expanding one
+    // call carries the same `morigin` (the call-site handle) and `mdepth` (the
+    // nesting level, 1..=64). Nodes copied in from a caller's `code`/`block`
+    // argument keep their caller values, which is what lets `return` and
+    // `break`/`continue` retain the caller's meaning. Source nodes are 0/0.
+    mdepth: i32;
+    morigin: i32;
     // Semantic links used by LLVM lowering. They are deliberately outside the
     // parser-visible payload: `target` is a resolved fn/const declaration,
     // `self_ty` a method receiver, and `instance` marks a monomorphized fn.
@@ -126,6 +144,9 @@ struct Node {
     own: i32;
     ival: i64;
     sval: &str;
+    // Human-readable spelling for a hygienically renamed binding. `sval` is
+    // the unspellable compiler name; diagnostics use this instead.
+    disp: &str;
     sfx: &str;       // literal type suffix (`42u8` -> "u8"), else ""
     abi: &str;       // extern fn ABI string ("C"), else ""
     a: i32;          // -1 = no child
@@ -160,12 +181,15 @@ export fn new_node(ns: &mut Nodes, kind: i32) -> i32 {
         .line = 0,
         .col = 0,
         .ty = 0,
+        .mdepth = 0,
+        .morigin = 0,
         .target = -1,
         .self_ty = 0,
         .instance = 0,
         .own = 0,
         .ival = 0,
         .sval = "",
+        .disp = "",
         .sfx = "",
         .abi = "",
         .a = -1,
@@ -208,12 +232,15 @@ export fn clone(ns: &mut Nodes, h: i32) -> i32 {
     n.line = old.line;
     n.col = old.col;
     n.ty = old.ty;
+    n.mdepth = old.mdepth;
+    n.morigin = old.morigin;
     n.target = old.target;
     n.self_ty = old.self_ty;
     n.instance = old.instance;
     n.own = old.own;
     n.ival = old.ival;
     n.sval = old.sval;
+    n.disp = old.disp;
     n.sfx = old.sfx;
     n.abi = old.abi;
     put(ns, out, n);
@@ -374,6 +401,10 @@ export fn kind_name(kind: i32) -> &str {
     if (kind == AST_RAW_EXPR) { return "raw-expr"; }
     if (kind == AST_MACRO_CALL) { return "macro-call"; }
     if (kind == AST_MACRO_ARG) { return "macro-arg"; }
+    if (kind == AST_SPREAD) { return "spread"; }
+    if (kind == AST_MACRO_EXPAND) { return "macro-expand"; }
+    if (kind == AST_MACRO_RETURN) { return "macro-return"; }
+    if (kind == AST_ERROR) { return "error"; }
     if (kind == AST_PAT_WILD) { return "pat-wild"; }
     if (kind == AST_PAT_LIT) { return "pat-lit"; }
     if (kind == AST_PAT_BIND) { return "pat-bind"; }

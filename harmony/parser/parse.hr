@@ -329,7 +329,16 @@ fn parse_call_args(p: &mut pctx::Parser) -> vec::Vec<i32> {
     pctx::advance(p);   // (
     if (pctx::eat(p, token::TokKind::RParen)) { return args; }
     while (true) {
-        let e = parse_expr(p);
+        let mut e = parse_expr(p);
+        // Ordinary calls accept `expr...` too. The expander splices a macro
+        // pack here; outside a macro expansion the spread is MACRO-04.
+        if (e >= 0 && pctx::eat(p, token::TokKind::Ellipsis)) {
+            let en = node::get(&*p.nodes, e);
+            let sh = pctx::node_at(p, node::AST_SPREAD, en.start);
+            node::set_a(p.nodes, sh, e);
+            pctx::end_at(p, sh, pctx::prev(&*p).end);
+            e = sh;
+        }
         args.push(e);
         if (e < 0) { break; }
         if (!pctx::eat(p, token::TokKind::Comma)) { break; }

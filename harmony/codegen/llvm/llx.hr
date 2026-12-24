@@ -2136,6 +2136,11 @@ fn expr(e: &mut context::Emitter, h: i32) -> &str {
     if (k == node::AST_DEREF) { return expr_deref(e, h); }
     if (k == node::AST_HEAP) { return expr_heap(e, h); }
     if (k == node::AST_ARRAY_LIT) { return expr_array_lit(e, h); }
+    if (k == node::AST_MACRO_EXPAND) { return expr_macro_expand(e, h); }
+    if (k == node::AST_ERROR) {
+        e.expr_ty = types::TY_INVALID;
+        return "0";
+    }
     if (k == node::AST_SIZEOF) {
         e.expr_ty = types::TY_USIZE;
         return const_int(e, n.ival, types::TY_USIZE);
@@ -2300,13 +2305,13 @@ fn emit_else_split(e: &mut context::Emitter, els_h: i32, v: &str, oty: i32) -> &
             e.terminated = 1;
         }
     } else if (form == 1) {
-        stmt_continue(e);
+        stmt_continue(e, els_h);
         if (e.terminated == 0) {
             context::out(e, "  unreachable\n");
             e.terminated = 1;
         }
     } else if (form == 2) {
-        stmt_break(e);
+        stmt_break(e, els_h);
         if (e.terminated == 0) {
             context::out(e, "  unreachable\n");
             e.terminated = 1;
@@ -2561,7 +2566,7 @@ fn stmt_while(e: &mut context::Emitter, h: i32) {
     context::out(e, endlbl);
     context::nl(e);
     label(e, bodylbl);
-    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = condlbl });
+    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = condlbl, .origin = n.morigin });
     e.terminated = 0;
     block(e, n.b);
     e.loops.pop();
@@ -2645,7 +2650,7 @@ fn stmt_for_range(e: &mut context::Emitter, h: i32) {
     context::out(e, endlbl);
     context::nl(e);
     label(e, bodylbl);
-    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = steplbl });
+    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = steplbl, .origin = n.morigin });
     e.terminated = 0;
     if (n.kids.len() > 0) { block(e, *n.kids.get(0)); }
     e.loops.pop();
@@ -2717,7 +2722,7 @@ fn stmt_for(e: &mut context::Emitter, h: i32) {
         context::nl(e);
     }
     label(e, bodylbl);
-    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = steplbl });
+    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = steplbl, .origin = n.morigin });
     e.terminated = 0;
     if (n.kids.len() > 0) { block(e, *n.kids.get(0)); }
     e.loops.pop();
@@ -2737,9 +2742,20 @@ fn stmt_for(e: &mut context::Emitter, h: i32) {
     context::scope_pop(e);
 }
 
-fn stmt_break(e: &mut context::Emitter) {
-    if (e.loops.len() == 0) { return; }
-    let t = *e.loops.get(e.loops.len() - 1);
+fn find_loop(e: &context::Emitter, origin: i32) -> i32 {
+    let mut i: usize = e.loops.len();
+    while (i > 0) {
+        i -= 1;
+        if (e.loops.get(i).origin == origin) { return i as i32; }
+    }
+    return -1;
+}
+
+fn stmt_break(e: &mut context::Emitter, h: i32) {
+    let n = node::get(&e.c.nodes, h);
+    let li = find_loop(&*e, n.morigin);
+    if (li < 0) { return; }
+    let t = *e.loops.get(li as usize);
     drop::scope_end(e, t.scope);
     context::out(e, "  br label %");
     context::out(e, t.brk);
@@ -2747,9 +2763,11 @@ fn stmt_break(e: &mut context::Emitter) {
     e.terminated = 1;
 }
 
-fn stmt_continue(e: &mut context::Emitter) {
-    if (e.loops.len() == 0) { return; }
-    let t = *e.loops.get(e.loops.len() - 1);
+fn stmt_continue(e: &mut context::Emitter, h: i32) {
+    let n = node::get(&e.c.nodes, h);
+    let li = find_loop(&*e, n.morigin);
+    if (li < 0) { return; }
+    let t = *e.loops.get(li as usize);
     drop::scope_end(e, t.scope);
     context::out(e, "  br label %");
     context::out(e, t.cont);
@@ -2760,6 +2778,90 @@ fn stmt_continue(e: &mut context::Emitter) {
 fn stmt_return(e: &mut context::Emitter, h: i32) {
     let n = node::get(&e.c.nodes, h);
     emit_return_expr(e, n.a);
+}
+
+fn find_macro_target(e: &context::Emitter, origin: i32) -> i32 {
+    let mut i: usize = e.macros.len();
+    while (i > 0) {
+        i -= 1;
+        if (e.macros.get(i).origin == origin) { return i as i32; }
+    }
+    return -1;
+}
+
+// A `return` written in a macro body: store the value (if the macro yields),
+// drop every local the expansion introduced, and jump to its end label. It
+// never exits the enclosing function.
+fn stmt_macro_return(e: &mut context::Emitter, h: i32) {
+    let n = node::get(&e.c.nodes, h);
+    let mi = find_macro_target(&*e, n.target);
+    if (mi < 0) { return; }
+    let t = *e.macros.get(mi as usize);
+    if (t.yields != 0 && t.ty != types::TY_UNIT && t.ty != types::TY_NEVER
+        && n.a >= 0) {
+        let v = expr(e, n.a);
+        if (e.terminated == 0) { store_value(e, t.result, t.ty, v); }
+    }
+    if (e.terminated == 0) {
+        drop::scope_end(e, t.scope);
+        context::out(e, "  br label %");
+        context::out(e, t.end);
+        context::nl(e);
+        e.terminated = 1;
+    }
+}
+
+// Inline value block for `#name(...)`: eager bindings, body, scoped return
+// target, then a load (or aggregate address) for the expansion's result.
+fn expr_macro_expand(e: &mut context::Emitter, h: i32) -> &str {
+    let n = node::get(&e.c.nodes, h);
+    let ty = context::node_ty(e, h);
+    let yields = (n.ival & 2) != 0;
+    let mut slot: &str = "";
+    if (yields && ty != types::TY_UNIT && ty != types::TY_NEVER) {
+        slot = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, slot);
+        context::out(e, " = alloca ");
+        context::out(e, context::type_name(e, ty));
+        context::nl(e);
+    }
+    let endlbl = context::new_label(e, "macro.end");
+    context::scope_push(e);
+    let mark = context::local_count(e);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        stmt(e, *n.kids.get(i));
+        i += 1;
+    }
+    let mut yflag: i32 = 0;
+    if (yields) { yflag = 1; }
+    e.macros.push(context::MacroTarget {
+        .result = slot,
+        .ty = ty,
+        .end = endlbl,
+        .origin = n.morigin,
+        .yields = yflag,
+        .scope = mark,
+    });
+    e.terminated = 0;
+    block(e, n.a);
+    e.macros.pop();
+    if (e.terminated == 0) {
+        drop::scope_end(e, mark);
+        context::out(e, "  br label %");
+        context::out(e, endlbl);
+        context::nl(e);
+    }
+    label(e, endlbl);
+    e.terminated = 0;
+    context::scope_pop(e);
+    e.expr_ty = ty;
+    if (yields && ty != types::TY_UNIT && ty != types::TY_NEVER) {
+        if (context::is_aggregate(e, ty)) { return slot; }
+        return load(e, ty, slot);
+    }
+    return "0";
 }
 
 fn stmt(e: &mut context::Emitter, h: i32) {
@@ -2778,8 +2880,11 @@ fn stmt(e: &mut context::Emitter, h: i32) {
     if (k == node::AST_WHILE) { stmt_while(e, h); return; }
     if (k == node::AST_FOR) { stmt_for(e, h); return; }
     if (k == node::AST_RETURN) { stmt_return(e, h); return; }
-    if (k == node::AST_BREAK) { stmt_break(e); return; }
-    if (k == node::AST_CONTINUE) { stmt_continue(e); return; }
+    if (k == node::AST_MACRO_RETURN) { stmt_macro_return(e, h); return; }
+    if (k == node::AST_MACRO_EXPAND) { expr(e, h); return; }
+    if (k == node::AST_ERROR) { return; }
+    if (k == node::AST_BREAK) { stmt_break(e, h); return; }
+    if (k == node::AST_CONTINUE) { stmt_continue(e, h); return; }
     if (k == node::AST_BLOCK) { block(e, h); return; }
     if (k == node::AST_UNCHECKED) { block(e, n.a); return; }
     if (k == node::AST_SWITCH) { stmt_switch(e, h); return; }
@@ -2861,7 +2966,7 @@ fn stmt_for_iter(e: &mut context::Emitter, h: i32) {
     context::out(e, endlbl);
     context::nl(e);
     label(e, body);
-    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = head });
+    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = head, .origin = n.morigin });
     e.terminated = 0;
     // Bind the `Has` payload to the loop variable.
     let pid = types::member_type(&e.c.types, ret_ty, has_vi);

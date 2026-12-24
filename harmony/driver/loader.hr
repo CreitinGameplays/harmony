@@ -278,6 +278,40 @@ fn collect_names(nodes: &node::Nodes, root: i32) -> StrList {
     return out;
 }
 
+// Names a macro body declares for itself: parameters and every local binding
+// in its body. A macro body must see those as local, even if the defining
+// module also has an item with the same name.
+fn collect_macro_locals(nodes: &node::Nodes, h: i32, out: &mut StrList) {
+    if (h < 0) { return; }
+    let n = node::get(nodes, h);
+    if ((n.kind == node::AST_MPARAM || n.kind == node::AST_LET
+         || n.kind == node::AST_PAT_BIND || n.kind == node::AST_ELSE
+         || (n.kind == node::AST_FOR && n.sval != ""))
+        && n.sval != "" && n.sval != "_") {
+        sl_push(out, n.sval);
+    }
+    collect_macro_locals(nodes, n.a, out);
+    collect_macro_locals(nodes, n.b, out);
+    collect_macro_locals(nodes, n.c, out);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { collect_macro_locals(nodes, *n.kids.get(i), out); i += 1; }
+    i = 0;
+    while (i < n.kids2.len()) { collect_macro_locals(nodes, *n.kids2.get(i), out); i += 1; }
+    i = 0;
+    while (i < n.kids3.len()) { collect_macro_locals(nodes, *n.kids3.get(i), out); i += 1; }
+}
+
+fn remove_names(names: &StrList, locals: &StrList) -> StrList {
+    let mut out = sl_make();
+    let mut i: usize = 0;
+    while (i < names.len) {
+        let n = sl_at(names, i);
+        if (!in_names(locals, n)) { sl_push(&mut out, n); }
+        i += 1;
+    }
+    return out;
+}
+
 // Mirrors harmony-base's `mod_rename_node`. A method's own fn name is exempt
 // (its identity is `(receiver type, name)`, mangled per receiver). A bare
 // generic path stores its type args in kids, which must be renamed; a
@@ -320,6 +354,24 @@ fn rename_node(nodes: &mut node::Nodes, h: i32, pre: &str,
                || k == node::AST_EXTERN_FN || k == node::AST_MACRO;
     if (item && s != "" && in_names(names, s) && !(k == node::AST_FN && in_methods)) {
         n.sval = concat(pre, s);
+    }
+    if (k == node::AST_MACRO) {
+        // The body is a local namespace: parameters and locals keep their
+        // spelling even when the defining module exports the same name.
+        let mut locals = sl_make();
+        let mut pi: usize = 0;
+        while (pi < n.kids.len()) {
+            let ph = *n.kids.get(pi);
+            let pn = node::get(&*nodes, ph);
+            if (pn.sval != "" && pn.sval != "_") { sl_push(&mut locals, pn.sval); }
+            pi += 1;
+        }
+        let body = n.a;
+        collect_macro_locals(&*nodes, body, &mut locals);
+        let filtered = remove_names(names, &locals);
+        node::put(nodes, h, n);
+        rename_node(nodes, body, pre, &filtered, in_methods);
+        return;
     }
     if (k == node::AST_CALL && n.a < 0 && n.sval != "") {
         if (has_colons(n.sval)) {

@@ -28,6 +28,19 @@ copy struct LoopTarget {
     brk: &str;
     cont: &str;
     scope: usize;     // locals declared inside the loop
+    origin: i32;      // macro call origin whose `break` may target it (0 = caller)
+}
+
+// One active macro expansion. A macro `return` targets the nearest matching
+// origin, stores a yielding result, drops the expansion's locals, and branches
+// to `end`. Caller-origin returns remain ordinary AST_RETURN nodes.
+copy struct MacroTarget {
+    result: &str;
+    ty: i32;
+    end: &str;
+    origin: i32;
+    yields: i32;
+    scope: usize;     // first local declared by this expansion
 }
 
 // Format-string pieces (docs/harmony.md §15.1).
@@ -66,6 +79,7 @@ export struct Emitter {
     locals: vec::Vec<Local>;
     scopes: vec::Vec<usize>;
     loops: vec::Vec<LoopTarget>;
+    macros: vec::Vec<MacroTarget>;
     strings: vec::Vec<str::String>;
 }
 
@@ -84,6 +98,7 @@ export fn make(c: &mut check::Checker) -> Emitter {
         .locals = vec::Vec<Local>::make(),
         .scopes = vec::Vec<usize>::make(),
         .loops = vec::Vec<LoopTarget>::make(),
+        .macros = vec::Vec<MacroTarget>::make(),
         .strings = vec::Vec<str::String>::make(),
     };
 }

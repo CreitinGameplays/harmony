@@ -342,7 +342,7 @@ fn macro01() {
          "The parameters name what the expansion is allowed to receive,\n       so an `expr` cannot be an identifier and vice versa.",
          "#max({ a }, b)",
          "#max(a, b)",
-         "The macro front end checks argument count and kind; expansion is\n       still pending, so a well-formed call stops with ICE-01.",
+         "The expander checks argument count and kind before expanding\n       the call inline; expanded code is then checked like ordinary code.",
          "20.5, 16.10 Code catalogue");
 }
 
@@ -352,7 +352,7 @@ fn macro02() {
          "Statement macros, expression macros, and `-> expr` expansion\n       forms have different call syntax.",
          "#log_if(ok, msg)",
          "#log_if(ok, msg);",
-         "Declarations and call sites parse today; expansion is pending, so\n       a well-formed call stops with ICE-01.",
+         "Declarations and call sites parse today and expand at stage 3.5;\n       every path in an expression macro must return a value.",
          "20.5, 16.10 Code catalogue");
 }
 
@@ -372,7 +372,7 @@ fn macro04() {
          "Packs are expanded at compile time, so only the documented\n       loop and spread positions are meaningful.",
          "item... outside a call",
          "for (x : pack) { use(x); }",
-         "Macro support is planned; today `#` is reserved and stops.",
+         "Packs exist only inside a macro expansion; ordinary code has no\n       pack to spread.",
          "20.5, 16.10 Code catalogue");
 }
 

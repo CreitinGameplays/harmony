@@ -80,6 +80,14 @@ export struct Checker {
     in_place: i32;              // assignment LHS: suppress uninit reads
     main_ty: i32;               // -1 until main is checked
     main_params: usize;
+    // Stage-3.5 macro expansion context. The expander rewrote body returns to
+    // AST_MACRO_RETURN, so the checker only needs the nearest expansion's
+    // result type and whether it yields a value.
+    exp_active: i32;
+    exp_yields: i32;
+    exp_result: i32;
+    exp_expected: i32;
+    exp_target: i32;
 }
 
 export fn make(nodes: node::Nodes, path: &str) -> Checker {
@@ -115,6 +123,11 @@ export fn make(nodes: node::Nodes, path: &str) -> Checker {
         .in_place = 0,
         .main_ty = -1,
         .main_params = 0,
+        .exp_active = 0,
+        .exp_yields = 0,
+        .exp_result = 0,
+        .exp_expected = 0,
+        .exp_target = -1,
     };
     types::reset(&mut c.types);
     return c;
@@ -151,7 +164,29 @@ fn add_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) ->
     let source = source_for(&*c, file);
     c.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
                            file, line, col, source));
-    return c.diags.len() as i32 - 1;
+    let idx = c.diags.len() as i32 - 1;
+    // A diagnostic inside expanded code points at the macro body; add the
+    // call site as a context step so the reader can find the invocation.
+    if (at >= 0) {
+        let n = node::get(&c.nodes, at);
+        if (n.mdepth > 0 && n.morigin >= 0 && n.morigin != at) {
+            let origin = node::get(&c.nodes, n.morigin);
+            if (origin.kind == node::AST_MACRO_CALL) {
+                let mut ofile = c.path;
+                if (origin.src_path != "") { ofile = origin.src_path; }
+                let osrc = source_for(&*c, ofile);
+                let mut label: str::String = str::String::make();
+                label.push("expanded from macro `");
+                label.push(origin.sval);
+                label.push("`");
+                let mut d = *c.diags.get(idx as usize);
+                fmt::add_step(&mut d, fmt::ROLE_USED, ofile, origin.line,
+                              origin.col, osrc, label.as_str(), 0);
+                c.diags.set(idx as usize, d);
+            }
+        }
+    }
+    return idx;
 }
 
 fn warn_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) -> i32 {
@@ -1421,9 +1456,14 @@ fn subst_tree(c: &mut Checker, h: i32, params: &node::Node,
         subst_tree(c, *n.kids3.get(i), params, args);
         i += 1;
     }
-    let mut cleared = n;
+    let mut cleared = node::get(&c.nodes, h);
     cleared.ty = 0;
-    cleared.target = -1;
+    // `AST_MACRO_RETURN.target` is macro provenance (the call whose expansion
+    // owns this return), not a resolved function/const link. Clearing it made
+    // a generic instance's macro body fall through and produce zero.
+    if (n.kind != node::AST_MACRO_RETURN && n.kind != node::AST_MACRO_EXPAND) {
+        cleared.target = -1;
+    }
     node::put(&mut c.nodes, h, cleared);
 }
 
@@ -3417,12 +3457,13 @@ fn check_sizeof(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
     return types::TY_USIZE;
 }
 
-// ---- scoped AST macros (§20.5, front end) ---------------------------------
+// ---- scoped AST macros (§20.5, defensive fallback) ------------------------
 //
-// This milestone parses and validates macro declarations and call sites but
-// does not expand them. A well-formed call stops with ICE-01 so no program can
-// silently observe a call that was never lowered. Diagnostics take priority:
-// a malformed call is MACRO-01/MACRO-02/NAME-01 without the ICE.
+// Stage 3.5 (sema/expand.hr) expands every call before this checker runs, so
+// `check_macro_call` should never see a well-formed call. It stays as a
+// safety net: a call the expander missed is an internal bug (ICE-01), never
+// silently miscompiled. Diagnostics take priority: a malformed call left in
+// the tree still reports MACRO-01/MACRO-02/NAME-01 without the ICE.
 
 fn find_macro(c: &Checker, name: &str) -> i32 {
     let mut i: usize = 0;
@@ -3696,13 +3737,11 @@ fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
         bad = true;
     }
     if (bad) { return types::TY_INVALID; }
-    // A valid call reaches the stop that marks the boundary of this
-    // milestone. Expansion (hygiene, lazy code/block arguments, packs,
-    // provenance, depth limit) is the second half of the scoped AST macro
-    // work and is not implemented yet.
-    // TODO: replace this deliberate ICE with the stage-3.5 expander (§20.5).
-    add_diag(c, "ICE-01", "macro expansion is not implemented yet",
-             "This macro call is well formed, but the front end stops here: expansion lands with the second half of the scoped AST macro work.", h);
+    // Reaching here means stage 3.5 left a well-formed call unexpanded. That
+    // is a compiler bug, not a user error, so it stops loudly instead of
+    // guessing a meaning for the call.
+    add_diag(c, "ICE-01", "macro call was not expanded",
+             "The stage-3.5 expander should have replaced this call before checking; please report it.", h);
     return types::TY_INVALID;
 }
 
@@ -3759,6 +3798,10 @@ export fn check_expr(c: &mut Checker, h: i32) -> i32 {
     } else if (k == node::AST_BLOCK) {
         check_stmt_block(c, h);
         t = types::TY_UNIT;
+    } else if (k == node::AST_MACRO_EXPAND) {
+        t = check_macro_expand(c, h, &n);
+    } else if (k == node::AST_ERROR) {
+        t = types::TY_INVALID;
     } else if (k == node::AST_MACRO_CALL) {
         t = check_macro_call(c, h, 0);
     } else {
@@ -4508,10 +4551,55 @@ fn check_expr_stmt_else(c: &mut Checker, h: i32, n: &node::Node) {
     check_else_clause(c, n.c, t);
 }
 
+// One inline macro expansion: eager bindings first, then the body. The body's
+// AST_MACRO_RETURN nodes fill `exp_result`; a statement macro always has type
+// unit. The scope keeps the hidden eager names out of the caller.
+fn check_macro_expand(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
+    scope_push(c);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        check_stmt(c, *n.kids.get(i));
+        i += 1;
+    }
+    let saved_active = c.exp_active;
+    let saved_yields = c.exp_yields;
+    let saved_result = c.exp_result;
+    let saved_expected = c.exp_expected;
+    let saved_target = c.exp_target;
+    c.exp_active = 1;
+    c.exp_yields = 0;
+    if ((n.ival & 2) != 0) { c.exp_yields = 1; }
+    c.exp_result = 0;
+    c.exp_expected = c.expected;
+    c.exp_target = n.morigin;
+    let body_expected = c.expected;
+    c.expected = 0;
+    check_stmt_block(c, n.a);
+    c.expected = body_expected;
+    let mut ty = types::TY_UNIT;
+    if (c.exp_yields != 0 && c.exp_result != 0) { ty = c.exp_result; }
+    c.exp_active = saved_active;
+    c.exp_yields = saved_yields;
+    c.exp_result = saved_result;
+    c.exp_expected = saved_expected;
+    c.exp_target = saved_target;
+    scope_pop(c);
+    return ty;
+}
+
 fn check_stmt(c: &mut Checker, h: i32) {
     if (h < 0) { return; }
     let n = node::get(&c.nodes, h);
     let k = n.kind;
+    if (k == node::AST_MACRO_EXPAND) {
+        let t = check_macro_expand(c, h, &n);
+        set_ty(c, h, t);
+        return;
+    }
+    if (k == node::AST_ERROR) {
+        set_ty(c, h, types::TY_INVALID);
+        return;
+    }
     if (k == node::AST_LET) {
         if (n.c >= 0) { check_let_else(c, h, &n); return; }
         let mut ty: i32 = 0;
@@ -4737,6 +4825,39 @@ fn check_stmt(c: &mut Checker, h: i32) {
                 add_diag(c, "CASE-01", "non-exhaustive switch", msg.as_str(), h);
             }
         }
+    } else if (k == node::AST_MACRO_RETURN) {
+        // A return written in the macro body exits only this expansion. Its
+        // value must fit the expansion's result type, which is inferred from
+        // the first returning path.
+        if (c.exp_yields != 0) {
+            if (n.a < 0) {
+                add_diag(c, "MACRO-02", "expression macro needs a value",
+                         "This macro yields a value, so use `return value;`.", h);
+            } else {
+                let mut want = c.exp_result;
+                if (want == 0) { want = c.exp_expected; }
+                let saved = c.expected;
+                c.expected = want;
+                let t = check_expr(c, n.a);
+                c.expected = saved;
+                if (t != types::TY_INVALID) {
+                    if (c.exp_result == 0) {
+                        c.exp_result = t;
+                    } else if (!coercible(c, c.exp_result, t)) {
+                        mismatch(c, n.a, c.exp_result, t, "macro return value");
+                    }
+                    if (c.exp_result != 0) { stamp_lits(c, n.a, c.exp_result); }
+                }
+            }
+        } else if (n.a >= 0) {
+            let t = check_expr(c, n.a);
+            if (t != types::TY_INVALID && !types::eq(t, types::TY_UNIT, &c.types)) {
+                mismatch(c, n.a, types::TY_UNIT, t, "macro return value");
+            }
+            add_diag(c, "MACRO-02", "statement macro cannot return a value",
+                     "This macro yields no value; write `return;` or add `-> expr` to the declaration.", h);
+        }
+        set_ty(c, h, types::TY_NEVER);
     } else if (k == node::AST_RETURN) {
         if (c.ret_ty != types::TY_UNIT && c.ret_ty > 0) {
             if (n.a < 0) {

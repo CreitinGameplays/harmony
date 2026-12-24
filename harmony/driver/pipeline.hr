@@ -20,6 +20,7 @@ import "../../harmony/parser/pctx.hr";
 import "../../harmony/parser/parse.hr";
 import "../../harmony/parser/item.hr";
 import "../../harmony/driver/loader.hr";
+import "../../harmony/sema/expand.hr";
 import "../../harmony/sema/check.hr";
 import "../../harmony/borrowck/moves.hr";
 import "../../harmony/borrowck/loans.hr";
@@ -564,8 +565,21 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         eprintln("harmony: parsed {} items", node::get(&ns, loaded.program).kids.len());
     }
 
-    let mut c = check::make(ns, root);
+    // Stage 3.5: expand scoped AST macros on the merged, module-qualified
+    // tree. The checker only sees ordinary code plus AST_MACRO_EXPAND blocks.
+    let mut exp = expand::make(ns, loaded.program, root);
     let mut smi: usize = 0;
+    while (smi < d.mods.len()) {
+        expand::add_source(&mut exp, d.mods.get(smi).path, d.mods.get(smi).src);
+        smi += 1;
+    }
+    let _ = expand::run(&mut exp);
+    render_diags(&exp.diags, format, all, ascii, no_color);
+    if (diagnostics::stop_count(&exp.diags) != 0) {
+        return process::EXIT_STOP;
+    }
+    let mut c = check::make(expand::take_nodes(&mut exp), root);
+    smi = 0;
     while (smi < d.mods.len()) {
         check::add_source(&mut c, d.mods.get(smi).path, d.mods.get(smi).src);
         smi += 1;

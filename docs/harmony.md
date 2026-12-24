@@ -164,7 +164,7 @@ ordinary library code begins is spelled out in the **split rule** (§19.8).
 
 `life` is **contextual**, so `player.life -= 1;` still compiles. (A game developer's most-typed identifier survives.) The five macro parameter-kind words are contextual too: they are ordinary identifiers everywhere except after the `:` in a macro parameter list.
 
-**Reserved for the future:** `async` `await`. (`abilities` became a declaration keyword in v1 — §6.9, §20.4. `try` was dropped: early exit is an `else` clause, not a keyword — §20.3 item 5. `macro` is now a declaration keyword for the scoped AST macro front end in §20.5; expansion is still pending, so a well-formed call stops at a deliberate ICE-01 boundary.)
+**Reserved for the future:** `async` `await`. (`abilities` became a declaration keyword in v1 — §6.9, §20.4. `try` was dropped: early exit is an `else` clause, not a keyword — §20.3 item 5. `macro` is a declaration keyword for scoped AST macros in §20.5, expanded at stage 3.5.)
 (`trait` is **not** reserved — the v1 trait-like feature is spelled
 `abilities`, see §20.4. `spawn` and `send` are deliberately **not** reserved
 either — v1 concurrency will use ordinary method-style names, not keywords;
@@ -193,7 +193,7 @@ Because lifetimes use `life(...)` rather than a tick, **a `'` is always a char l
 - Struct initializer fields are separated by `,` (trailing comma allowed).
 - `switch` cases are `case P: { ... }` with no separator.
 - `*` means multiplication in infix position and dereference in prefix position. `&` means bitwise-and in infix position and borrow in prefix position. The parser decides by position, as in C.
-- `#` is the macro-invocation prefix and `...` marks variadic packs and spreads (§20.5). Both are real tokens in the current compiler: declarations, call sites, argument forms, and their diagnostics (`MACRO-01`/`MACRO-02`) are implemented. Expansion is not: a well-formed call stops at the documented ICE-01 boundary until the expander lands.
+- `#` is the macro-invocation prefix and `...` marks variadic packs and spreads (§20.5). Declarations, call sites, argument forms, expansion, and their diagnostics (`MACRO-01`..`MACRO-04`) are implemented.
 
 
 ---
@@ -2103,8 +2103,8 @@ SEE    Language guide § Ownership and moves
 | `FLOW-03` | stop | no return type can carry the failure | `else return;` in a function returning `i32` | use an explicit `trap`/`exit` block |
 | `MACRO-01` | stop | wrong macro argument count or kind | `{ ... }` passed to `expr`, `a + 1` passed to `ident` | show the parameter kind and the call site (§20.5) |
 | `MACRO-02` | stop | macro form/position mismatch | statement macro in expression position, or a missing `return` in `-> expr` | add `-> expr`, use `return`, or call as `#name(...);` |
-| `MACRO-03` | stop | macro expansion depth exceeded (64) — future expansion work | recursive macro cycle | break the cycle |
-| `MACRO-04` | stop | invalid pack spread or loop exit — future expansion work | `pack...` outside a call, `break` in an unrolled pack loop | use `for (x : pack)` or `return` |
+| `MACRO-03` | stop | macro expansion depth exceeded (64) | recursive macro cycle | break the cycle |
+| `MACRO-04` | stop | invalid pack spread or loop exit | `pack...` outside a call, `break` in an unrolled pack loop | use `for (x : pack)` or `return` |
 | `MUT-01` | stop | assigning to a read-only binding | `let x = 1; x = 2;` | `let mut` |
 | `MUT-02` | warn | `let mut` never changed | unused `mut` | remove `mut` |
 | `MUT-03` | stop | `&mut` of a read-only binding | `&mut x` where `x` isn't `mut` | `let mut` |
@@ -2651,7 +2651,7 @@ explicit `generic_args` list always wins and is checked as before.
 | 1 | Lexer | tokens | Contextual `life`; byte/char literals; nestable block comments. |
 | 2 | Parser | AST | Recursive descent, one extra lookahead (§18). Recovers at `;` and `}` to report several syntax errors. |
 | 3 | Module loader and name resolution | resolved AST | Handles `import`/`export`; detects cycles; emits `NAME-xx`, including migration hints. |
-| 3.5 | **Macro expansion** (future, §20.5) | expanded resolved AST | Scoped AST macros only: expand `#name(...)` after resolution but before checking, with hygienic scopes and provenance for caller-origin `return`/`break`/`continue`. The declaration and call **front end** (tokens, parsing, qualification, argument checking) is implemented; expansion is the remaining half, so a well-formed call currently stops with ICE-01. |
+| 3.5 | **Macro expansion** (§20.5) | expanded resolved AST | Scoped AST macros only: expand `#name(...)` after resolution but before checking, with hygienic scopes and provenance for caller-origin `return`/`break`/`continue`; pack unrolling/spreads, lazy `code`/`block`, and the depth limit are enforced here. |
 | 4 | Type checker | typed AST | Local inference, bounds (`copy`/`eq`/`ord`), conversion rules, format-string checking, `unchecked` gating. |
 | 5 | Lowering | CFG IR | Basic blocks; explicit places; moves, copies, borrows, and scope ends as instructions. |
 | 6 | Flow analyses | facts and **events** | Definite init, move analysis, liveness, loan analysis, life inference, exhaustiveness. |
@@ -3041,12 +3041,12 @@ everything above it can be audited as ordinary code.
 User-defined abilities (§6.9), `Shared<T>`/`Weak<T>` (§20.3 item 3), threads
 (§20.3 item 4), function pointers (§20.3 item 7) and the `else` clause
 (§20.3 item 5) are implemented in v1 and deliberately absent from v0. Still
-deliberately left out of v1 are closures, macro expansion, operator
+deliberately left out of v1 are closures, operator
 overloading, partial moves, `?`/`try`, ternary, interior mutability, mutable
 globals, unions, `goto`, exceptions, null, implicit conversions, inheritance,
-and a preprocessor. The macro **front end** (§20.5) is implemented — scoped
-declarations, `#name(...)` calls, parameter kinds, packs, and argument
-validation — but expansion is future work, not part of v1. The form is a
+and a preprocessor. Scoped AST macros (§20.5) are implemented — scoped
+declarations, `#name(...)` calls, parameter kinds, packs, argument
+validation, and stage-3.5 expansion. The form is a
 **scoped AST macro, not a preprocessor**.
 
 ### 20.3 Decisions on the open questions (resolved for v1)
@@ -3077,7 +3077,7 @@ Four keyword reservations are **dropped**: `spawn`, `send`, `try`, and (per the 
 
 ### 20.5 Scoped AST macros
 
-**Status: front end implemented; expansion pending.** `macro` is a declaration keyword (§4.2) and `#`/`...` are real tokens (§4.4). The parser accepts all four declaration forms, every parameter kind, packs, and `#path(...)` call sites; the loader qualifies imported macros (`#mod::name`); the checker registers declarations, validates parameter lists and argument count/kind/position, and then stops every well-formed call with a deliberate `ICE-01` marked by a `// TODO`. Expansion — stage 3.5, hygiene, lazy `code`/`block`, pack unrolling and spreads, provenance for caller-origin control flow, and the depth limit — is the remaining half. Until it lands, this section is the target semantics and macros are not a usable v1 feature.
+**Status: implemented.** `macro` is a declaration keyword (§4.2) and `#`/`...` are real tokens (§4.4). The parser accepts all four declaration forms, every parameter kind, packs, and `#path(...)` call sites; the loader qualifies imported macros (`#mod::name`); stage 3.5 expands each call inline before type checking — eager `expr` arguments become hidden bindings evaluated once, `code`/`block` arguments stay lazy, packs unroll or splice, hygiene keeps macro locals unspellable, and provenance marks keep caller-origin `return`/`break`/`continue` pointed at the caller while body `return`s exit only the expansion. Expansion depth is capped at 64. Expanded code receives full type, move/borrow/life, format, and `unchecked` checking.
 
 #### 20.5.1 What a macro is
 
@@ -3264,7 +3264,7 @@ margs         = marg { "," marg } [ "," ] ;
 marg          = ( expr | type | block ) [ "..." ] ;
 ```
 
-*(In `marg`, an `ident` is already valid `expr`/`type` syntax; the checker validates that the argument matches the declared `mkind` and reports `MACRO-01` otherwise.)* The lexer and parser side of this grammar is implemented; only expansion remains.
+*(In `marg`, an `ident` is already valid `expr`/`type` syntax; the expander validates that the argument matches the declared `mkind` and reports `MACRO-01` otherwise.)* This grammar is fully implemented, including stage-3.5 expansion.
 
 #### 20.5.7 Diagnostics
 
@@ -3276,9 +3276,9 @@ marg          = ( expr | type | block ) [ "..." ] ;
 | `MACRO-04` | stop | `pack...` spread outside a call, or `break`/`continue` in unrolled `for (x : pack)` with no enclosing runtime loop | Use `for (x : pack)` or `return` |
 | `NAME-02` | hint | `#define` or `macro_rules!` written | Suggest `const` or `macro name(...) { ... }` |
 
-`MACRO-01` and the declaration/position half of `MACRO-02` are emitted by the
-current front end. `MACRO-03`, `MACRO-04`, and the body/`return` rules of
-`MACRO-02` belong to expansion and remain future work.
+All four codes are emitted by the stage-3.5 expander, including the
+body/`return` rules of `MACRO-02`, the depth limit of `MACRO-03`, and the
+spread/unrolled-loop rules of `MACRO-04`.
 
 When a **type or borrow error** happens inside expanded code, the timeline diagnostic (§16.2) adds one context step at the top:
 

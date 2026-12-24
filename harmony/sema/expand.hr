@@ -1,0 +1,1734 @@
+// harmony/sema/expand.hr — stage 3.5 scoped AST macro expansion.
+//
+// Expansion runs on the merged, module-qualified AST before the checker. It
+// replaces every `#name(...)` call with an inline `AST_MACRO_EXPAND` block:
+// eager `expr` arguments become hidden hygienic `let` bindings, `code`/`block`
+// arguments stay lazy (cloned at each use), packs unroll or splice, and macro
+// `return`s become `AST_MACRO_RETURN` nodes scoped to the expansion.
+//
+// The tricky half is provenance. Every node copied out of a macro body is
+// stamped with the call-site handle and expansion depth. A caller's `code` /
+// `block` subtree keeps its original stamp, so its `return`, `break`, and
+// `continue` keep their caller meaning even though they now sit inside the
+// expansion. The checker, CFG, and emitter use the same stamps.
+import "../../library/core/str.hr";
+import "../../library/core/vec.hr";
+import "../../library/core/fmt.hr";
+import "../../library/core/prelude.hr";
+import "../../harmony/ast/node.hr";
+
+// The documented nesting cap. A call at depth 64 would create depth 65.
+const MAX_DEPTH: i32 = 64;
+
+copy struct Source { path: &str; text: &str; }
+
+// One name visible during macro-body substitution. Kinds:
+//   "param-expr"  eager hidden local (hidden is the unspellable name)
+//   "code"        lazy expression, cloned from arg
+//   "block"       lazy statement block, cloned from arg
+//   "type"        compile-time type node, cloned from arg
+//   "ident"       compile-time bare name, cloned from arg
+//   "local"       macro-body local, renamed to hidden
+//   "pack-*"      a pack parameter (args holds the call arguments)
+struct Bind {
+    name: &str;
+    kind: &str;
+    hidden: &str;
+    arg: i32;
+    pack_args: vec::Vec<i32>;
+}
+
+export struct Expander {
+    nodes: node::Nodes;
+    program: i32;
+    path: &str;
+    sources: vec::Vec<Source>;
+    diags: vec::Vec<fmt::Diag>;
+    macros: vec::Vec<i32>;
+    next_id: i32;
+}
+
+export fn make(nodes: node::Nodes, program: i32, path: &str) -> Expander {
+    return Expander {
+        .nodes = nodes,
+        .program = program,
+        .path = path,
+        .sources = vec::Vec<Source>::make(),
+        .diags = vec::Vec<fmt::Diag>::make(),
+        .macros = vec::Vec<i32>::make(),
+        .next_id = 1,
+    };
+}
+
+export fn add_source(ex: &mut Expander, path: &str, text: &str) {
+    ex.sources.push(Source { .path = path, .text = text });
+}
+
+fn source_for(ex: &Expander, file: &str) -> &str {
+    let mut i: usize = 0;
+    while (i < ex.sources.len()) {
+        if (ex.sources.get(i).path == file) { return ex.sources.get(i).text; }
+        i += 1;
+    }
+    return "";
+}
+
+fn diag(ex: &mut Expander, code: &str, title: &str, summary: &str, at: i32) -> i32 {
+    let mut line: u32 = 0;
+    let mut col: u32 = 0;
+    let mut file: &str = ex.path;
+    if (at >= 0) {
+        let n = node::get(&ex.nodes, at);
+        line = n.line;
+        col = n.col;
+        if (n.src_path != "") { file = n.src_path; }
+    }
+    // Pack unrolling clones the body once per element; one source mistake is
+    // still one report.
+    let mut i: usize = 0;
+    while (i < ex.diags.len()) {
+        let d = ex.diags.get(i);
+        if (d.code == code && d.file == file && d.line == line && d.col == col) {
+            return i as i32;
+        }
+        i += 1;
+    }
+    ex.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+                            file, line, col, source_for(&*ex, file)));
+    return ex.diags.len() as i32 - 1;
+}
+
+// ---- small node helpers ----------------------------------------------------
+
+fn new_at(ex: &mut Expander, kind: i32, from: i32) -> i32 {
+    let h = node::new_node(&mut ex.nodes, kind);
+    if (from >= 0) {
+        let n = node::get(&ex.nodes, from);
+        node::set_span(&mut ex.nodes, h, n.start, n.end);
+        node::set_loc(&mut ex.nodes, h, n.src_path, n.line, n.col);
+        node::set_file(&mut ex.nodes, h, n.file);
+        let mut out = node::get(&ex.nodes, h);
+        out.mdepth = n.mdepth;
+        out.morigin = n.morigin;
+        node::put(&mut ex.nodes, h, out);
+    }
+    return h;
+}
+
+fn set_origin(ex: &mut Expander, h: i32, depth: i32, origin: i32) {
+    if (h < 0) { return; }
+    let mut n = node::get(&ex.nodes, h);
+    n.mdepth = depth;
+    n.morigin = origin;
+    node::put(&mut ex.nodes, h, n);
+}
+
+// Stamps every node of a freshly cloned macro body. Caller arguments are not
+// stamped here: they are cloned later, preserving their own (lower) origin.
+fn mark_body(ex: &mut Expander, h: i32, depth: i32, origin: i32) {
+    if (h < 0) { return; }
+    set_origin(ex, h, depth, origin);
+    let n = node::get(&ex.nodes, h);
+    mark_body(ex, n.a, depth, origin);
+    mark_body(ex, n.b, depth, origin);
+    mark_body(ex, n.c, depth, origin);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { mark_body(ex, *n.kids.get(i), depth, origin); i += 1; }
+    i = 0;
+    while (i < n.kids2.len()) { mark_body(ex, *n.kids2.get(i), depth, origin); i += 1; }
+    i = 0;
+    while (i < n.kids3.len()) { mark_body(ex, *n.kids3.get(i), depth, origin); i += 1; }
+}
+
+fn hidden_name(ex: &mut Expander, kind: &str, from: i32) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    s.push("$");
+    s.push(kind);
+    s.push_i64(ex.next_id as i64);
+    ex.next_id += 1;
+    s.push("_");
+    s.push_i64(from as i64);
+    return s.as_str();
+}
+
+fn literal_node(ex: &Expander, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let k = node::get(&ex.nodes, h).kind;
+    return k == node::AST_INT_LIT || k == node::AST_FLOAT_LIT
+        || k == node::AST_STRING_LIT || k == node::AST_CHAR_LIT
+        || k == node::AST_BOOL_LIT || k == node::AST_UNIT_LIT;
+}
+
+fn hidden_arg(call: i32, i: usize) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    s.push("$a");
+    s.push_i64(call as i64);
+    s.push("_");
+    s.push_i64(i as i64);
+    return s.as_str();
+}
+
+fn hidden_pack(call: i32, i: usize) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    s.push("$p");
+    s.push_i64(call as i64);
+    s.push("_");
+    s.push_i64(i as i64);
+    return s.as_str();
+}
+
+fn path_node(ex: &mut Expander, from: i32, name: &str) -> i32 {
+    let h = new_at(ex, node::AST_PATH, from);
+    node::set_sval(&mut ex.nodes, h, name);
+    return h;
+}
+
+fn type_name_node(ex: &mut Expander, from: i32, name: &str) -> i32 {
+    let h = new_at(ex, node::AST_TYPE_NAME, from);
+    node::set_sval(&mut ex.nodes, h, name);
+    return h;
+}
+
+fn error_node(ex: &mut Expander, from: i32) -> i32 {
+    return new_at(ex, node::AST_ERROR, from);
+}
+
+// A `let` binding used for an eager `expr` argument. Its name is unspellable,
+// and its initializer is the caller's expression, evaluated once here.
+fn hidden_let(ex: &mut Expander, from: i32, name: &str, display: &str,
+              value: i32) -> i32 {
+    let h = new_at(ex, node::AST_LET, from);
+    node::set_sval(&mut ex.nodes, h, name);
+    let mut n = node::get(&ex.nodes, h);
+    n.disp = display;
+    node::put(&mut ex.nodes, h, n);
+    node::set_b(&mut ex.nodes, h, value);
+    return h;
+}
+
+// ---- macro registry and argument validation ------------------------------
+
+fn find_macro(ex: &Expander, name: &str) -> i32 {
+    let mut i: usize = 0;
+    while (i < ex.macros.len()) {
+        let h = *ex.macros.get(i);
+        if (node::get(&ex.nodes, h).sval == name) { return h; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn ident_spelling(s: &str) -> bool {
+    if (s == "") { return false; }
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    while (i < s.len()) {
+        let c = b[i];
+        if (c >= 128u8) { i += 1; continue; }
+        if (i == 0) {
+            if (!str::is_ident_start(c)) { return false; }
+        } else if (!str::is_ident_cont(c)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn has_colons(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    while (i < s.len()) {
+        if (b[i] == 58u8) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn type_node(ex: &Expander, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&ex.nodes, h);
+    if (n.kind == node::AST_TYPE_NAME || n.kind == node::AST_TYPE_REF
+        || n.kind == node::AST_TYPE_ARRAY || n.kind == node::AST_TYPE_SLICE
+        || n.kind == node::AST_TYPE_UNIT || n.kind == node::AST_TYPE_RAW
+        || n.kind == node::AST_TYPE_FN) {
+        return true;
+    }
+    if (n.kind == node::AST_BORROW) { return true; }
+    if (n.kind == node::AST_UNIT_LIT) { return true; }
+    if (n.kind == node::AST_ARRAY_LIT) {
+        if (n.a >= 0) { return true; }
+        if (n.kids.len() == 1) { return true; }
+    }
+    return false;
+}
+
+fn accepts_type(ex: &Expander, arg: &node::Node) -> bool {
+    if (arg.sval == "type") { return true; }
+    if (arg.sval != "expr") { return false; }
+    if (type_node(&*ex, arg.a)) { return true; }
+    if (arg.a >= 0) {
+        let an = node::get(&ex.nodes, arg.a);
+        if (an.kind == node::AST_PATH) {
+            return an.kids.len() == 0 && an.a < 0;
+        }
+    }
+    return false;
+}
+
+fn accepts_expr(ex: &Expander, arg: &node::Node) -> bool {
+    if (arg.sval == "block") { return false; }
+    if (arg.sval == "expr") { return true; }
+    if (arg.a >= 0) {
+        let an = node::get(&ex.nodes, arg.a);
+        if (an.kind == node::AST_TYPE_NAME) { return an.kids.len() == 0; }
+    }
+    return false;
+}
+
+fn accepts_ident(ex: &Expander, arg: &node::Node) -> bool {
+    if (arg.sval != "expr" && arg.sval != "type") { return false; }
+    if (arg.a < 0) { return false; }
+    let an = node::get(&ex.nodes, arg.a);
+    if (an.kind != node::AST_PATH && an.kind != node::AST_TYPE_NAME) { return false; }
+    if (an.kids.len() > 0 || an.a >= 0) { return false; }
+    if (has_colons(an.sval)) { return false; }
+    return ident_spelling(an.sval);
+}
+
+fn accepts_block(arg: &node::Node) -> bool {
+    return arg.sval == "block";
+}
+
+fn arg_bad(ex: &Expander, arg: &node::Node, kind: &str) -> bool {
+    if (kind == "expr") { return !accepts_expr(&*ex, arg); }
+    if (kind == "code") { return !accepts_expr(&*ex, arg); }
+    if (kind == "block") { return !accepts_block(arg); }
+    if (kind == "type") { return !accepts_type(&*ex, arg); }
+    if (kind == "ident") { return !accepts_ident(&*ex, arg); }
+    return true;
+}
+
+fn param_desc(ex: &Expander, mh: i32) -> str::String {
+    let mut s: str::String = str::String::make();
+    let m = node::get(&ex.nodes, mh);
+    let mut i: usize = 0;
+    while (i < m.kids.len()) {
+        if (i > 0) { s.push(", "); }
+        let p = node::get(&ex.nodes, *m.kids.get(i));
+        s.push(p.sfx);
+        if ((p.ival & 1) != 0) { s.push("..."); }
+        i += 1;
+    }
+    return s;
+}
+
+fn validate_macro(ex: &mut Expander, h: i32) {
+    let n = node::get(&ex.nodes, h);
+    if (find_macro(&*ex, n.sval) >= 0) {
+        let mut s: str::String = str::String::make();
+        s.push("the macro `");
+        s.push(n.sval);
+        s.push("` is already declared in this scope");
+        diag(ex, "NAME-03", "macro already declared", s.as_str(), h);
+        return;
+    }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        let p = node::get(&ex.nodes, *n.kids.get(i));
+        if ((p.ival & 1) != 0 && i + 1 != n.kids.len()) {
+            let mut s: str::String = str::String::make();
+            s.push("the pack `");
+            s.push(p.sval);
+            s.push("...` must be the last parameter");
+            diag(ex, "MACRO-02", "a macro pack must come last", s.as_str(),
+                 *n.kids.get(i));
+            return;
+        }
+        let mut j: usize = 0;
+        while (j < i) {
+            let q = node::get(&ex.nodes, *n.kids.get(j));
+            if (q.sval == p.sval) {
+                let mut s: str::String = str::String::make();
+                s.push("the parameter `");
+                s.push(p.sval);
+                s.push("` is already used in this macro");
+                diag(ex, "NAME-03", "macro parameter already used", s.as_str(),
+                     *n.kids.get(i));
+                return;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    ex.macros.push(h);
+}
+
+// Validates one call against the declaration. Returns true on success.
+fn check_args(ex: &mut Expander, call_h: i32, mh: i32, stmt_pos: i32) -> bool {
+    let n = node::get(&ex.nodes, call_h);
+    let m = node::get(&ex.nodes, mh);
+    let params = m.kids.len();
+    let mut has_pack = false;
+    if (params > 0) {
+        let last = node::get(&ex.nodes, *m.kids.get(params - 1));
+        if ((last.ival & 1) != 0) { has_pack = true; }
+    }
+    let mut fixed: usize = params;
+    if (has_pack && fixed > 0) { fixed = params - 1; }
+    let argc = n.kids.len();
+    let mut bad = false;
+    if ((has_pack && argc < fixed) || (!has_pack && argc != fixed)) {
+        let mut s: str::String = str::String::make();
+        s.push("macro `");
+        s.push(n.sval);
+        s.push("` takes ");
+        if (has_pack) {
+            s.push("at least ");
+            s.push_i64(fixed as i64);
+        } else {
+            s.push_i64(params as i64);
+        }
+        s.push(" argument(s)");
+        if (params > 0) {
+            s.push(": ");
+            let desc = param_desc(&*ex, mh);
+            s.push(desc.as_str());
+        }
+        s.push("; this call passes ");
+        s.push_i64(argc as i64);
+        diag(ex, "MACRO-01", "wrong macro argument count", s.as_str(), call_h);
+        bad = true;
+    } else {
+        let mut i: usize = 0;
+        while (i < argc) {
+            let mut pi: usize = i;
+            if (has_pack && pi >= fixed) { pi = params - 1; }
+            let p = node::get(&ex.nodes, *m.kids.get(pi));
+            let arg_h = *n.kids.get(i);
+            let arg = node::get(&ex.nodes, arg_h);
+            let spread = (arg.ival & 1) != 0;
+            if (spread && (p.ival & 1) == 0) {
+                let mut s: str::String = str::String::make();
+                s.push("only a `...` pack parameter accepts a spread argument; argument ");
+                s.push_i64(i as i64 + 1);
+                s.push(" to `#");
+                s.push(n.sval);
+                s.push("` is not a pack");
+                diag(ex, "MACRO-01", "spread argument needs a pack", s.as_str(), arg_h);
+                bad = true;
+                break;
+            }
+            if (!spread && arg_bad(&*ex, &arg, p.sfx)) {
+                let mut s: str::String = str::String::make();
+                s.push("argument ");
+                s.push_i64(i as i64 + 1);
+                s.push(" to `#");
+                s.push(n.sval);
+                s.push("` must be `");
+                s.push(p.sfx);
+                s.push("`");
+                if (p.sfx == "block") {
+                    s.push(": write a braced statement block `{ ... }`");
+                } else if (p.sfx == "ident") {
+                    s.push(": write a bare name");
+                } else if (p.sfx == "type") {
+                    s.push(": write a type such as `i32` or `Vec<u8>`");
+                } else {
+                    s.push(": write an expression");
+                }
+                diag(ex, "MACRO-01", "wrong macro argument kind", s.as_str(), arg_h);
+                bad = true;
+                break;
+            }
+            i += 1;
+        }
+    }
+    if (!bad && ((m.ival & 2) == 0) && stmt_pos == 0) {
+        let mut s: str::String = str::String::make();
+        s.push("`#");
+        s.push(n.sval);
+        s.push("(...)` returns no value, so it cannot be used inside an expression; call it as `#");
+        s.push(n.sval);
+        s.push("(...);` on its own line");
+        diag(ex, "MACRO-02", "statement macro used as an expression", s.as_str(), call_h);
+        bad = true;
+    }
+    return !bad;
+}
+
+// ---- substitution and hygiene --------------------------------------------
+
+fn find_bind(env: &vec::Vec<Bind>, name: &str) -> i32 {
+    let mut i: usize = env.len();
+    while (i > 0) {
+        i -= 1;
+        if (env.get(i).name == name) { return i as i32; }
+    }
+    return -1;
+}
+
+fn drop_binds(env: &mut vec::Vec<Bind>, mark: usize) {
+    env.set_len(mark);
+}
+
+fn push_bind(env: &mut vec::Vec<Bind>, name: &str, kind: &str, hidden: &str,
+             arg: i32, pack_args: vec::Vec<i32>) {
+    env.push(Bind {
+        .name = name,
+        .kind = kind,
+        .hidden = hidden,
+        .arg = arg,
+        .pack_args = pack_args,
+    });
+}
+
+fn is_pack_kind(kind: &str) -> bool {
+    return kind == "pack-expr" || kind == "pack-code" || kind == "pack-block"
+        || kind == "pack-type" || kind == "pack-ident";
+}
+
+// A bare `type` argument can be used in expression position (an `ident` or a
+// type path). Convert its spelling without inventing a new token.
+fn type_to_path(ex: &mut Expander, h: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    if (n.kind == node::AST_PATH) { return node::clone(&mut ex.nodes, h); }
+    if (n.kind == node::AST_TYPE_NAME) {
+        return path_node(ex, h, n.sval);
+    }
+    return node::clone(&mut ex.nodes, h);
+}
+
+fn clone_arg_expr(ex: &mut Expander, arg_h: i32) -> i32 {
+    if (arg_h < 0) { return -1; }
+    let a = node::get(&ex.nodes, arg_h).a;
+    if (a < 0) { return -1; }
+    return node::clone(&mut ex.nodes, a);
+}
+
+fn clone_arg_type(ex: &mut Expander, arg_h: i32) -> i32 {
+    if (arg_h < 0) { return -1; }
+    let arg = node::get(&ex.nodes, arg_h);
+    if (arg.a < 0) { return -1; }
+    return node::clone(&mut ex.nodes, arg.a);
+}
+
+fn clone_arg_ident(ex: &mut Expander, arg_h: i32, as_type: bool) -> i32 {
+    if (arg_h < 0) { return -1; }
+    let a = node::get(&ex.nodes, arg_h).a;
+    if (a < 0) { return -1; }
+    let an = node::get(&ex.nodes, a);
+    if (as_type) {
+        if (an.kind == node::AST_TYPE_NAME) { return node::clone(&mut ex.nodes, a); }
+        if (an.kind == node::AST_PATH) { return type_name_node(ex, a, an.sval); }
+        return node::clone(&mut ex.nodes, a);
+    }
+    if (an.kind == node::AST_PATH) { return node::clone(&mut ex.nodes, a); }
+    if (an.kind == node::AST_TYPE_NAME) { return path_node(ex, a, an.sval); }
+    return node::clone(&mut ex.nodes, a);
+}
+
+// The identifier spelling carried by an `ident` argument.
+fn arg_ident_name(ex: &Expander, arg_h: i32) -> &str {
+    if (arg_h < 0) { return ""; }
+    let a = node::get(&ex.nodes, arg_h).a;
+    if (a < 0) { return ""; }
+    return node::get(&ex.nodes, a).sval;
+}
+
+// Replace a pack use in a call argument list. `form` is the syntax form the
+// target expects ("expr", "type", "block").
+fn spread_call_arg(ex: &mut Expander, arg_h: i32, env: &mut vec::Vec<Bind>,
+                    origin: i32, out: &mut vec::Vec<i32>) {
+    let a = node::get(&ex.nodes, arg_h).a;
+    let mut done = false;
+    if (a >= 0) {
+        let an = node::get(&ex.nodes, a);
+        if (an.kind == node::AST_PATH) {
+            let bi = find_bind(&*env, an.sval);
+            if (bi >= 0) {
+                if (is_pack_kind(env.get(bi as usize).kind)) {
+                    let b = env.get(bi as usize);
+                    let mut i: usize = 0;
+                    while (i < b.pack_args.len()) {
+                        let elem = *b.pack_args.get(i);
+                        let mut nh: i32 = -1;
+                        if (b.kind == "pack-expr") {
+                            let hn = hidden_pack(origin, i);
+                            nh = path_node(ex, a, hn);
+                        } else if (b.kind == "pack-code") {
+                            nh = clone_arg_expr(ex, elem);
+                        } else if (b.kind == "pack-type") {
+                            nh = clone_arg_type(ex, elem);
+                        } else if (b.kind == "pack-ident") {
+                            nh = clone_arg_ident(ex, elem, false);
+                        } else {
+                            nh = clone_arg_expr(ex, elem);
+                        }
+                        if (nh >= 0) { out.push(nh); }
+                        i += 1;
+                    }
+                    done = true;
+                }
+            }
+        }
+    }
+    if (done) { return; }
+    // Not a pack. This is the only place a spread can be rejected: it is
+    // outside a call argument list otherwise.
+    diag(ex, "MACRO-04", "spread outside a call",
+         "A `pack...` spread is only valid as a call argument.", arg_h);
+    out.push(error_node(ex, arg_h));
+}
+
+fn subst_type(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
+               origin: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    if (n.mdepth < d) { return h; }
+    if (n.kind == node::AST_TYPE_NAME && n.kids.len() == 0) {
+        let bi = find_bind(&*env, n.sval);
+        if (bi >= 0) {
+            let b = env.get(bi as usize);
+            if (b.kind == "type" || b.kind == "ident") {
+                return clone_arg_ident(ex, b.arg, true);
+            }
+            if (b.kind == "pack-type" || b.kind == "pack-ident") {
+                // A bare pack used as a type is invalid; the loop binding is
+                // the only valid use inside a macro body.
+                return h;
+            }
+        }
+    }
+    let mut c = node::get(&ex.nodes, h);
+    c.mdepth = d;
+    c.morigin = origin;
+    node::put(&mut ex.nodes, h, c);
+    let na = subst_type(ex, n.a, env, d, origin);
+    let nb = subst_expr(ex, n.b, env, d, origin, 0);
+    node::set_a(&mut ex.nodes, h, na);
+    node::set_b(&mut ex.nodes, h, nb);
+    let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        kids.push(subst_type(ex, *n.kids.get(i), env, d, origin));
+        i += 1;
+    }
+    set_kids(ex, h, kids);
+    return h;
+}
+
+fn set_kids(ex: &mut Expander, h: i32, kids: vec::Vec<i32>) {
+    let mut n = node::get(&ex.nodes, h);
+    n.kids = kids;
+    node::put(&mut ex.nodes, h, n);
+}
+
+fn set_kids2(ex: &mut Expander, h: i32, kids: vec::Vec<i32>) {
+    let mut n = node::get(&ex.nodes, h);
+    n.kids2 = kids;
+    node::put(&mut ex.nodes, h, n);
+}
+
+fn subst_expr(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
+              origin: i32, loop_depth: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    if (n.mdepth < d) { return h; }
+    let k = n.kind;
+
+    if (k == node::AST_PATH) {
+        if (n.sval != "" && n.a < 0 && n.kids.len() == 0) {
+            let bi = find_bind(&*env, n.sval);
+            if (bi >= 0) {
+                let b = env.get(bi as usize);
+                if (b.kind == "param-expr") {
+                    let nh = path_node(ex, h, b.hidden);
+                    return nh;
+                }
+                if (b.kind == "local") {
+                    let mut nn = node::get(&ex.nodes, h);
+                    nn.sval = b.hidden;
+                    node::put(&mut ex.nodes, h, nn);
+                    return h;
+                }
+                if (b.kind == "code") {
+                    return clone_arg_expr(ex, b.arg);
+                }
+                if (b.kind == "block") {
+                    diag(ex, "MACRO-04", "block parameter used as an expression",
+                         "A `block` argument can only be used as a statement, for example `body;`.", h);
+                    return error_node(ex, h);
+                }
+                if (b.kind == "type" || b.kind == "ident") {
+                    return clone_arg_ident(ex, b.arg, false);
+                }
+                if (is_pack_kind(b.kind)) {
+                    diag(ex, "MACRO-04", "pack used outside a call or unrolled loop",
+                         "Use `for (item : pack)` to unroll it or `pack...` as call arguments.", h);
+                    return error_node(ex, h);
+                }
+            }
+        }
+    }
+
+    if (k == node::AST_SPREAD) {
+        diag(ex, "MACRO-04", "spread outside a call",
+             "A `pack...` spread is only valid as a call argument.", h);
+        return error_node(ex, h);
+    }
+
+    if (k == node::AST_CALL) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        if (n.a >= 0) {
+            node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        } else if (n.sval != "") {
+            let bi = find_bind(&*env, n.sval);
+            if (bi >= 0 && env.get(bi as usize).kind == "ident") {
+                let ident = arg_ident_name(&*ex, env.get(bi as usize).arg);
+                node::set_sval(&mut ex.nodes, h, ident);
+            }
+        }
+        let mut targs: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids2.len()) {
+            targs.push(subst_type(ex, *n.kids2.get(i), env, d, origin));
+            i += 1;
+        }
+        set_kids2(ex, h, targs);
+        let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+        i = 0;
+        while (i < n.kids.len()) {
+            let ah = *n.kids.get(i);
+            if (node::get(&ex.nodes, ah).kind == node::AST_SPREAD) {
+                spread_call_arg(ex, ah, env, origin, &mut args);
+            } else {
+                args.push(subst_expr(ex, ah, env, d, origin, loop_depth));
+            }
+            i += 1;
+        }
+        set_kids(ex, h, args);
+        return h;
+    }
+
+    if (k == node::AST_MACRO_CALL) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            let ah = *n.kids.get(i);
+            let an = node::get(&ex.nodes, ah);
+            if ((an.ival & 1) != 0) {
+                let a = an.a;
+                let mut done = false;
+                if (a >= 0) {
+                    let pn = node::get(&ex.nodes, a);
+                    if (pn.kind == node::AST_PATH) {
+                        let bi = find_bind(&*env, pn.sval);
+                        if (bi >= 0 && is_pack_kind(env.get(bi as usize).kind)) {
+                            let b = env.get(bi as usize);
+                            let mut j: usize = 0;
+                            while (j < b.pack_args.len()) {
+                                let elem = *b.pack_args.get(j);
+                                let mut val: i32 = -1;
+                                let mut form = "expr";
+                                if (b.kind == "pack-expr") {
+                                    val = path_node(ex, a, hidden_pack(origin, j));
+                                } else if (b.kind == "pack-code") {
+                                    val = clone_arg_expr(ex, elem);
+                                } else if (b.kind == "pack-type") {
+                                    val = clone_arg_type(ex, elem);
+                                    form = "type";
+                                } else if (b.kind == "pack-ident") {
+                                    val = clone_arg_ident(ex, elem, false);
+                                } else {
+                                    val = clone_arg_expr(ex, elem);
+                                }
+                                if (val >= 0) {
+                                    let mh = new_at(ex, node::AST_MACRO_ARG, ah);
+                                    node::set_sval(&mut ex.nodes, mh, form);
+                                    node::set_a(&mut ex.nodes, mh, val);
+                                    args.push(mh);
+                                }
+                                j += 1;
+                            }
+                            done = true;
+                        }
+                    }
+                }
+                if (!done) {
+                    diag(ex, "MACRO-04", "spread outside a call",
+                         "Only a pack parameter can be forwarded with `pack...`.", ah);
+                }
+            } else {
+                let mut nc = node::get(&ex.nodes, ah);
+                nc.mdepth = d;
+                nc.morigin = origin;
+                let va = subst_expr(ex, nc.a, env, d, origin, loop_depth);
+                node::put(&mut ex.nodes, ah, nc);
+                node::set_a(&mut ex.nodes, ah, va);
+                args.push(ah);
+            }
+            i += 1;
+        }
+        set_kids(ex, h, args);
+        return h;
+    }
+
+    if (k == node::AST_FIELD_ACC) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        let bi = find_bind(&*env, n.sval);
+        if (bi >= 0 && env.get(bi as usize).kind == "ident") {
+            let ident = arg_ident_name(&*ex, env.get(bi as usize).arg);
+            node::set_sval(&mut ex.nodes, h, ident);
+        }
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        return h;
+    }
+
+    if (k == node::AST_FIELD_INIT) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        let bi = find_bind(&*env, n.sval);
+        if (bi >= 0 && env.get(bi as usize).kind == "ident") {
+            let ident = arg_ident_name(&*ex, env.get(bi as usize).arg);
+            node::set_sval(&mut ex.nodes, h, ident);
+        }
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        return h;
+    }
+
+    if (k == node::AST_STRUCT_INIT) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        let bi = find_bind(&*env, n.sval);
+        let mut copied_targs = false;
+        let mut targs: vec::Vec<i32> = vec::Vec<i32>::make();
+        if (bi >= 0) {
+            let b = env.get(bi as usize);
+            if (b.kind == "type" || b.kind == "ident") {
+                let arg = node::get(&ex.nodes, b.arg);
+                let argn = node::get(&ex.nodes, arg.a);
+                if (argn.kind == node::AST_TYPE_NAME || argn.kind == node::AST_PATH) {
+                    node::set_sval(&mut ex.nodes, h, argn.sval);
+                    if (argn.kids.len() > 0) {
+                        copied_targs = true;
+                        let mut j: usize = 0;
+                        while (j < argn.kids.len()) {
+                            targs.push(node::clone(&mut ex.nodes, *argn.kids.get(j)));
+                            j += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let mut i: usize = 0;
+        if (copied_targs) {
+            set_kids2(ex, h, targs);
+        } else {
+            while (i < n.kids2.len()) {
+                targs.push(subst_type(ex, *n.kids2.get(i), env, d, origin));
+                i += 1;
+            }
+            set_kids2(ex, h, targs);
+        }
+        let mut fields: vec::Vec<i32> = vec::Vec<i32>::make();
+        i = 0;
+        while (i < n.kids.len()) {
+            fields.push(subst_expr(ex, *n.kids.get(i), env, d, origin, loop_depth));
+            i += 1;
+        }
+        set_kids(ex, h, fields);
+        return h;
+    }
+
+    if (k == node::AST_AS) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        node::set_b(&mut ex.nodes, h, subst_type(ex, n.b, env, d, origin));
+        return h;
+    }
+
+    if (k == node::AST_SIZEOF) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_type(ex, n.a, env, d, origin));
+        return h;
+    }
+
+    // Statements reached from an expression (a block or an expression macro).
+    if (k == node::AST_BLOCK) {
+        return subst_block(ex, h, env, d, origin, 0, loop_depth);
+    }
+    if (k == node::AST_IF || k == node::AST_WHILE || k == node::AST_FOR
+        || k == node::AST_SWITCH || k == node::AST_UNCHECKED
+        || k == node::AST_LET || k == node::AST_ASSIGN
+        || k == node::AST_EXPR_STMT || k == node::AST_RETURN
+        || k == node::AST_BREAK || k == node::AST_CONTINUE
+        || k == node::AST_ELSE || k == node::AST_MACRO_RETURN) {
+        return subst_stmt(ex, h, env, d, origin, 0, loop_depth);
+    }
+
+    // Default expression walk. Type children need `subst_type`; for the
+    // remaining nodes both walks reach the same leaves, but the expression
+    // walk is the safe default.
+    let mut c = node::get(&ex.nodes, h);
+    c.mdepth = d;
+    c.morigin = origin;
+    node::put(&mut ex.nodes, h, c);
+    node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+    node::set_b(&mut ex.nodes, h, subst_expr(ex, n.b, env, d, origin, loop_depth));
+    node::set_c(&mut ex.nodes, h, subst_expr(ex, n.c, env, d, origin, loop_depth));
+    let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        kids.push(subst_expr(ex, *n.kids.get(i), env, d, origin, loop_depth));
+        i += 1;
+    }
+    set_kids(ex, h, kids);
+    let mut k2: vec::Vec<i32> = vec::Vec<i32>::make();
+    i = 0;
+    while (i < n.kids2.len()) {
+        k2.push(subst_type(ex, *n.kids2.get(i), env, d, origin));
+        i += 1;
+    }
+    set_kids2(ex, h, k2);
+    return h;
+}
+
+fn subst_pattern(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
+                 origin: i32) {
+    if (h < 0) { return; }
+    let n = node::get(&ex.nodes, h);
+    if (n.mdepth < d) { return; }
+    if (n.kind == node::AST_PAT_BIND) {
+        // A bare PascalCase name can be a unit variant pattern, not a binding.
+        // Leave it alone; lowercase and `_`-led names are bindings and must be
+        // hygienic. This mirrors the checker's late variant decision.
+        let is_binding = n.sval != "" && n.sval.as_bytes()[0] >= 97u8
+            && n.sval.as_bytes()[0] <= 122u8;
+        if (is_binding) {
+            let hn = hidden_name(ex, "l", h);
+            let mut nn = node::get(&ex.nodes, h);
+            nn.disp = n.sval;
+            nn.sval = hn;
+            nn.mdepth = d;
+            nn.morigin = origin;
+            node::put(&mut ex.nodes, h, nn);
+            push_bind(env, n.sval, "local", hn, -1, vec::Vec<i32>::make());
+        }
+        return;
+    }
+    if (n.kind == node::AST_PAT_FIELD) {
+        let bi = find_bind(&*env, n.sval);
+        if (bi >= 0 && env.get(bi as usize).kind == "ident") {
+            let ident = arg_ident_name(&*ex, env.get(bi as usize).arg);
+            node::set_sval(&mut ex.nodes, h, ident);
+        }
+    }
+    let mut c = node::get(&ex.nodes, h);
+    c.mdepth = d;
+    c.morigin = origin;
+    node::put(&mut ex.nodes, h, c);
+    subst_pattern(ex, n.a, env, d, origin);
+    subst_pattern(ex, n.b, env, d, origin);
+    subst_pattern(ex, n.c, env, d, origin);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        subst_pattern(ex, *n.kids.get(i), env, d, origin);
+        i += 1;
+    }
+}
+
+fn subst_block(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
+               origin: i32, yields: i32, loop_depth: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    if (n.mdepth < d) { return h; }
+    let mark = env.len();
+    let mut c = node::get(&ex.nodes, h);
+    c.mdepth = d;
+    c.morigin = origin;
+    node::put(&mut ex.nodes, h, c);
+    let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        let nh = subst_stmt(ex, *n.kids.get(i), env, d, origin, yields, loop_depth);
+        if (nh >= 0) { kids.push(nh); }
+        i += 1;
+    }
+    set_kids(ex, h, kids);
+    drop_binds(env, mark);
+    return h;
+}
+
+fn subst_else(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
+              origin: i32, loop_depth: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    if (n.mdepth < d) { return h; }
+    let mut c = node::get(&ex.nodes, h);
+    c.mdepth = d;
+    c.morigin = origin;
+    node::put(&mut ex.nodes, h, c);
+    if (n.ival == 3 && n.sval != "" && n.sval != "_") {
+        let mark = env.len();
+        let hn = hidden_name(ex, "l", h);
+        let mut nn = node::get(&ex.nodes, h);
+        nn.disp = n.sval;
+        nn.sval = hn;
+        node::put(&mut ex.nodes, h, nn);
+        push_bind(env, n.sval, "local", hn, -1, vec::Vec<i32>::make());
+        node::set_a(&mut ex.nodes, h, subst_stmt(ex, n.a, env, d, origin, 0, loop_depth));
+        drop_binds(env, mark);
+    } else {
+        if (n.ival == 4) {
+            node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        } else if (n.a >= 0) {
+            node::set_a(&mut ex.nodes, h, subst_stmt(ex, n.a, env, d, origin, 0, loop_depth));
+        }
+        if (n.b >= 0) {
+            node::set_b(&mut ex.nodes, h, subst_expr(ex, n.b, env, d, origin, loop_depth));
+        }
+    }
+    return h;
+}
+
+// Is this `for` a compile-time unroll over one of the expansion's packs?
+fn pack_for_index(ex: &Expander, n: &node::Node, env: &vec::Vec<Bind>) -> i32 {
+    if (n.sval == "" || n.a < 0 || n.kids.len() == 0) { return -1; }
+    let a = node::get(&ex.nodes, n.a);
+    if (a.kind != node::AST_PATH || a.a >= 0 || a.kids.len() > 0) { return -1; }
+    let bi = find_bind(env, a.sval);
+    if (bi >= 0 && is_pack_kind(env.get(bi as usize).kind)) { return bi; }
+    return -1;
+}
+
+fn unroll_pack_for(ex: &mut Expander, h: i32, n: &node::Node, env: &mut vec::Vec<Bind>,
+                   d: i32, origin: i32, yields: i32, loop_depth: i32, bi: i32) -> i32 {
+    let outer = new_at(ex, node::AST_BLOCK, h);
+    let b = env.get(bi as usize);
+    let count = b.pack_args.len();
+    let body_h = *n.kids.get(0);
+    let mut i: usize = 0;
+    while (i < count) {
+        let elem = *b.pack_args.get(i);
+        let body = node::clone(&mut ex.nodes, body_h);
+        mark_body(ex, body, d, origin);
+        let mark = env.len();
+        if (b.kind == "pack-expr") {
+            let hn = hidden_pack(origin, i);
+            push_bind(env, n.sval, "param-expr", hn, -1, vec::Vec<i32>::make());
+        } else if (b.kind == "pack-code") {
+            push_bind(env, n.sval, "code", "", elem, vec::Vec<i32>::make());
+        } else if (b.kind == "pack-block") {
+            push_bind(env, n.sval, "block", "", elem, vec::Vec<i32>::make());
+        } else if (b.kind == "pack-type") {
+            push_bind(env, n.sval, "type", "", elem, vec::Vec<i32>::make());
+        } else if (b.kind == "pack-ident") {
+            push_bind(env, n.sval, "ident", "", elem, vec::Vec<i32>::make());
+        }
+        let nb = subst_stmt(ex, body, env, d, origin, yields, loop_depth);
+        drop_binds(env, mark);
+        if (nb >= 0) { node::push_kid(&mut ex.nodes, outer, nb); }
+        i += 1;
+    }
+    return outer;
+}
+
+fn subst_stmt(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
+              origin: i32, yields: i32, loop_depth: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    if (n.mdepth < d) { return h; }
+    let k = n.kind;
+
+    if (k == node::AST_RETURN) {
+        let mut c = node::get(&ex.nodes, h);
+        c.kind = node::AST_MACRO_RETURN;
+        c.target = origin;
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        let va = subst_expr(ex, n.a, env, d, origin, loop_depth);
+        node::set_a(&mut ex.nodes, h, va);
+        if (yields != 0 && va < 0) {
+            diag(ex, "MACRO-02", "expression macro needs a value",
+                 "This macro yields a value, so use `return value;`.", h);
+        } else if (yields == 0 && va >= 0) {
+            diag(ex, "MACRO-02", "statement macro cannot return a value",
+                 "This macro yields no value; write `return;` or add `-> expr` to the declaration.", h);
+        }
+        return h;
+    }
+    if (k == node::AST_BREAK || k == node::AST_CONTINUE) {
+        if (loop_depth == 0) {
+            let mut verb = "break";
+            if (k == node::AST_CONTINUE) { verb = "continue"; }
+            let mut s: str::String = str::String::make();
+            s.push("`");
+            s.push(verb);
+            s.push("` in a macro body has no runtime loop to exit");
+            diag(ex, "MACRO-04", "macro control flow has no target", s.as_str(), h);
+        }
+        return h;
+    }
+    if (k == node::AST_BLOCK) {
+        return subst_block(ex, h, env, d, origin, yields, loop_depth);
+    }
+    if (k == node::AST_ELSE) {
+        return subst_else(ex, h, env, d, origin, loop_depth);
+    }
+    if (k == node::AST_LET) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        if (n.a >= 0) { node::set_a(&mut ex.nodes, h, subst_type(ex, n.a, env, d, origin)); }
+        if (n.b >= 0) { node::set_b(&mut ex.nodes, h, subst_expr(ex, n.b, env, d, origin, loop_depth)); }
+        if (n.c >= 0) { node::set_c(&mut ex.nodes, h, subst_else(ex, n.c, env, d, origin, loop_depth)); }
+        if (n.sval != "" && n.sval != "_") {
+            let hn = hidden_name(ex, "l", h);
+            let mut nn = node::get(&ex.nodes, h);
+            nn.disp = n.sval;
+            nn.sval = hn;
+            node::put(&mut ex.nodes, h, nn);
+            push_bind(env, n.sval, "local", hn, -1, vec::Vec<i32>::make());
+        }
+        return h;
+    }
+    if (k == node::AST_ASSIGN) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        node::set_b(&mut ex.nodes, h, subst_expr(ex, n.b, env, d, origin, loop_depth));
+        if (n.c >= 0) { node::set_c(&mut ex.nodes, h, subst_else(ex, n.c, env, d, origin, loop_depth)); }
+        return h;
+    }
+    if (k == node::AST_EXPR_STMT) {
+        // `body;` where `body: block` runs the caller block in place.
+        if (n.c < 0 && n.a >= 0) {
+            let a = node::get(&ex.nodes, n.a);
+            if (a.kind == node::AST_PATH && a.a < 0 && a.kids.len() == 0) {
+                let bi = find_bind(&*env, a.sval);
+                if (bi >= 0 && env.get(bi as usize).kind == "block") {
+                    let arg = env.get(bi as usize).arg;
+                    return clone_arg_expr(ex, arg);
+                }
+            }
+        }
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        if (n.c >= 0) {
+            node::set_c(&mut ex.nodes, h, subst_else(ex, n.c, env, d, origin, loop_depth));
+        } else {
+            node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        }
+        return h;
+    }
+    if (k == node::AST_IF) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        node::set_b(&mut ex.nodes, h, subst_stmt(ex, n.b, env, d, origin, yields, loop_depth));
+        node::set_c(&mut ex.nodes, h, subst_stmt(ex, n.c, env, d, origin, yields, loop_depth));
+        return h;
+    }
+    if (k == node::AST_WHILE) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        node::set_b(&mut ex.nodes, h, subst_stmt(ex, n.b, env, d, origin, yields, loop_depth + 1));
+        return h;
+    }
+    if (k == node::AST_FOR) {
+        let pi = pack_for_index(&*ex, &n, &*env);
+        if (pi >= 0) { return unroll_pack_for(ex, h, &n, env, d, origin, yields, loop_depth, pi); }
+        let mark = env.len();
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        if (n.sval != "") {
+            // Range / iterator binding.
+            node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+            let hn = hidden_name(ex, "l", h);
+            let mut nn = node::get(&ex.nodes, h);
+            nn.disp = n.sval;
+            nn.sval = hn;
+            node::put(&mut ex.nodes, h, nn);
+            push_bind(env, n.sval, "local", hn, -1, vec::Vec<i32>::make());
+        } else {
+            node::set_a(&mut ex.nodes, h, subst_stmt(ex, n.a, env, d, origin, yields, loop_depth));
+            node::set_b(&mut ex.nodes, h, subst_expr(ex, n.b, env, d, origin, loop_depth));
+            node::set_c(&mut ex.nodes, h, subst_stmt(ex, n.c, env, d, origin, yields, loop_depth));
+        }
+        let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            kids.push(subst_stmt(ex, *n.kids.get(i), env, d, origin, yields, loop_depth + 1));
+            i += 1;
+        }
+        set_kids(ex, h, kids);
+        drop_binds(env, mark);
+        return h;
+    }
+    if (k == node::AST_SWITCH) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_expr(ex, n.a, env, d, origin, loop_depth));
+        let mut arms: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            let ah = *n.kids.get(i);
+            let an = node::get(&ex.nodes, ah);
+            let mark = env.len();
+            subst_pattern(ex, ah, env, d, origin);
+            if (an.c >= 0) { node::set_c(&mut ex.nodes, ah, subst_expr(ex, an.c, env, d, origin, loop_depth)); }
+            node::set_b(&mut ex.nodes, ah, subst_stmt(ex, an.b, env, d, origin, yields, loop_depth));
+            drop_binds(env, mark);
+            set_origin(ex, ah, d, origin);
+            arms.push(ah);
+            i += 1;
+        }
+        set_kids(ex, h, arms);
+        return h;
+    }
+    if (k == node::AST_UNCHECKED) {
+        let mut c = node::get(&ex.nodes, h);
+        c.mdepth = d;
+        c.morigin = origin;
+        node::put(&mut ex.nodes, h, c);
+        node::set_a(&mut ex.nodes, h, subst_block(ex, n.a, env, d, origin, yields, loop_depth));
+        return h;
+    }
+    if (k == node::AST_MACRO_RETURN) {
+        return h;
+    }
+    // A bare expression statement or unknown statement: treat the node as an
+    // expression.
+    return subst_expr(ex, h, env, d, origin, loop_depth);
+}
+
+// ---- expansion pass -------------------------------------------------------
+
+fn error_call(ex: &mut Expander, call_h: i32) -> i32 {
+    return error_node(ex, call_h);
+}
+
+// Lower one macro body for one call. `base` is the call's own depth.
+fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
+    let n = node::get(&ex.nodes, call_h);
+    let base = n.mdepth;
+    if (base >= MAX_DEPTH) {
+        let mut s: str::String = str::String::make();
+        s.push("macro `");
+        s.push(n.sval);
+        s.push("` exceeded the expansion depth limit of 64");
+        diag(ex, "MACRO-03", "macro expansion too deep", s.as_str(), call_h);
+        return error_call(ex, call_h);
+    }
+    let mh = find_macro(&*ex, n.sval);
+    if (mh < 0) {
+        let mut s: str::String = str::String::make();
+        s.push("no macro named `");
+        s.push(n.sval);
+        s.push("` in scope");
+        diag(ex, "NAME-01", "unknown macro", s.as_str(), call_h);
+        return error_call(ex, call_h);
+    }
+    if (!check_args(ex, call_h, mh, stmt_pos)) { return error_call(ex, call_h); }
+
+    let m = node::get(&ex.nodes, mh);
+    let d = base + 1;
+    let origin = call_h;
+    let yields = (m.ival & 2) != 0;
+    let params = m.kids.len();
+    let argc = n.kids.len();
+    let mut has_pack = false;
+    if (params > 0) {
+        let last = node::get(&ex.nodes, *m.kids.get(params - 1));
+        if ((last.ival & 1) != 0) { has_pack = true; }
+    }
+    let mut fixed: usize = params;
+    if (has_pack && fixed > 0) { fixed = params - 1; }
+
+    let body = node::clone(&mut ex.nodes, m.a);
+    mark_body(ex, body, d, origin);
+    let mut eager: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut env: vec::Vec<Bind> = vec::Vec<Bind>::make();
+
+    let mut i: usize = 0;
+    while (i < argc) {
+        let mut pi: usize = i;
+        if (has_pack && pi >= fixed) { pi = params - 1; }
+        let p = node::get(&ex.nodes, *m.kids.get(pi));
+        let ah = *n.kids.get(i);
+        let arg = node::get(&ex.nodes, ah);
+        if ((p.ival & 1) != 0) {
+            // Pack: the fixed prefix ended, collect all remaining arguments.
+            if (i == fixed) {
+                if (p.sfx == "expr") {
+                    let mut j: usize = i;
+                    let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+                    while (j < argc) {
+                        let eh = *n.kids.get(j);
+                        let ev = clone_arg_expr(ex, eh);
+                        let hn = hidden_pack(call_h, j - i);
+                        let let_h = hidden_let(ex, eh, hn, p.sval, ev);
+                        set_origin(ex, let_h, d, origin);
+                        eager.push(let_h);
+                        args.push(eh);
+                        j += 1;
+                    }
+                    push_bind(&mut env, p.sval, "pack-expr", "", -1, args);
+                } else if (p.sfx == "code") {
+                    let mut j: usize = i;
+                    let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+                    while (j < argc) { args.push(*n.kids.get(j)); j += 1; }
+                    push_bind(&mut env, p.sval, "pack-code", "", -1, args);
+                } else if (p.sfx == "block") {
+                    let mut j: usize = i;
+                    let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+                    while (j < argc) { args.push(*n.kids.get(j)); j += 1; }
+                    push_bind(&mut env, p.sval, "pack-block", "", -1, args);
+                } else if (p.sfx == "type") {
+                    let mut j: usize = i;
+                    let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+                    while (j < argc) { args.push(*n.kids.get(j)); j += 1; }
+                    push_bind(&mut env, p.sval, "pack-type", "", -1, args);
+                } else {
+                    let mut j: usize = i;
+                    let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+                    while (j < argc) { args.push(*n.kids.get(j)); j += 1; }
+                    push_bind(&mut env, p.sval, "pack-ident", "", -1, args);
+                }
+            }
+        } else if (p.sfx == "expr") {
+            // A literal has no side effect and must stay visible to
+            // compile-time checks such as FMT-01, so substitute it directly.
+            let av = node::get(&ex.nodes, ah).a;
+            if (literal_node(&*ex, av)) {
+                push_bind(&mut env, p.sval, "code", "", ah, vec::Vec<i32>::make());
+            } else {
+                let ev = clone_arg_expr(ex, ah);
+                let hn = hidden_arg(call_h, i);
+                let let_h = hidden_let(ex, ah, hn, p.sval, ev);
+                set_origin(ex, let_h, d, origin);
+                eager.push(let_h);
+                push_bind(&mut env, p.sval, "param-expr", hn, -1, vec::Vec<i32>::make());
+            }
+        } else if (p.sfx == "code") {
+            push_bind(&mut env, p.sval, "code", "", ah, vec::Vec<i32>::make());
+        } else if (p.sfx == "block") {
+            push_bind(&mut env, p.sval, "block", "", ah, vec::Vec<i32>::make());
+        } else if (p.sfx == "type") {
+            push_bind(&mut env, p.sval, "type", "", ah, vec::Vec<i32>::make());
+        } else {
+            push_bind(&mut env, p.sval, "ident", "", ah, vec::Vec<i32>::make());
+        }
+        i += 1;
+    }
+
+    let mut yield_flag: i32 = 0;
+    if (yields) { yield_flag = 1; }
+    let body2 = subst_stmt(ex, body, &mut env, d, origin, yield_flag, 0);
+    // Nested calls are expanded after this body's substitutions, so their
+    // arguments already see outer parameters and pack splices. Eager bindings
+    // can themselves contain calls (`#inc(#inc(x))`), so walk them too.
+    let mut bi: usize = 0;
+    while (bi < eager.len()) {
+        let nh = walk_stmt(ex, *eager.get(bi));
+        eager.set(bi, nh);
+        bi += 1;
+    }
+    walk_stmt(ex, body2);
+
+    if (yields != 0 && !block_exits(&*ex, body2)) {
+        let mut s: str::String = str::String::make();
+        s.push("`#");
+        s.push(n.sval);
+        s.push("(...)` can reach the end of its body without returning a value");
+        diag(ex, "MACRO-02", "macro body has no final return", s.as_str(), mh);
+    }
+
+    let out = new_at(ex, node::AST_MACRO_EXPAND, call_h);
+    node::set_sval(&mut ex.nodes, out, n.sval);
+    let mut onode = node::get(&ex.nodes, out);
+    onode.target = mh;
+    node::put(&mut ex.nodes, out, onode);
+    let mut flags: i64 = 1;
+    if (yields) { flags = 2; }
+    node::set_ival(&mut ex.nodes, out, flags);
+    node::set_a(&mut ex.nodes, out, body2);
+    let mut eg: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut j: usize = 0;
+    while (j < eager.len()) { eg.push(*eager.get(j)); j += 1; }
+    set_kids(ex, out, eg);
+    set_origin(ex, out, d, origin);
+    return out;
+}
+
+// Does every path through this macro body leave the expansion?
+fn block_exits(ex: &Expander, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&ex.nodes, h);
+    if (n.kind == node::AST_MACRO_RETURN || n.kind == node::AST_RETURN
+        || n.kind == node::AST_BREAK || n.kind == node::AST_CONTINUE) {
+        return true;
+    }
+    if (n.kind == node::AST_BLOCK) {
+        if (n.kids.len() == 0) { return false; }
+        return stmt_exits(ex, *n.kids.get(n.kids.len() - 1));
+    }
+    if (n.kind == node::AST_UNCHECKED) { return block_exits(&*ex, n.a); }
+    if (n.kind == node::AST_IF) {
+        if (n.c < 0) { return false; }
+        return stmt_exits(ex, n.b) && stmt_exits(ex, n.c);
+    }
+    if (n.kind == node::AST_SWITCH) {
+        if (n.kids.len() == 0) { return false; }
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            let arm = node::get(&ex.nodes, *n.kids.get(i));
+            if (arm.b < 0 || !stmt_exits(ex, arm.b)) { return false; }
+            i += 1;
+        }
+        return true;
+    }
+    if (n.kind == node::AST_EXPR_STMT) {
+        return expr_diverges(&*ex, n.a);
+    }
+    return false;
+}
+
+fn stmt_exits(ex: &Expander, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&ex.nodes, h);
+    if (n.kind == node::AST_BLOCK) { return block_exits(&*ex, h); }
+    return block_exits(&*ex, h);
+}
+
+// `trap`, `exit`, and `unreachable` are the syntactic never calls the
+// documented examples use. A type-checked `never` value would also work, but
+// it is not available until after this pass.
+fn expr_diverges(ex: &Expander, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&ex.nodes, h);
+    if (n.kind != node::AST_CALL) { return false; }
+    let name = n.sval;
+    let mut callee = "";
+    if (n.a >= 0) { callee = node::get(&ex.nodes, n.a).sval; }
+    if (callee == "" && n.b >= 0) { callee = node::get(&ex.nodes, n.b).sval; }
+    if (callee == "trap" || callee == "exit" || callee == "unreachable") { return true; }
+    if (name == "trap" || name == "exit" || name == "unreachable") { return true; }
+    return false;
+}
+
+// ---- walking the resolved program ----------------------------------------
+
+fn walk_type(ex: &mut Expander, h: i32) {
+    if (h < 0) { return; }
+    let n = node::get(&ex.nodes, h);
+    walk_type(ex, n.a);
+    walk_type(ex, n.b);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { walk_type(ex, *n.kids.get(i)); i += 1; }
+}
+
+fn walk_pattern(ex: &mut Expander, h: i32) {
+    if (h < 0) { return; }
+    let n = node::get(&ex.nodes, h);
+    if (n.a >= 0) { node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a)); }
+    if (n.b >= 0) { node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b)); }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { walk_pattern(ex, *n.kids.get(i)); i += 1; }
+}
+
+fn walk_else(ex: &mut Expander, h: i32) {
+    if (h < 0) { return; }
+    let n = node::get(&ex.nodes, h);
+    if (n.ival == 4) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+    } else if (n.a >= 0) {
+        node::set_a(&mut ex.nodes, h, walk_stmt(ex, n.a));
+    }
+    if (n.b >= 0) { node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b)); }
+}
+
+fn walk_expr(ex: &mut Expander, h: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    let k = n.kind;
+    if (k == node::AST_MACRO_CALL) { return expand_call(ex, h, 0); }
+    if (k == node::AST_MACRO_EXPAND) {
+        walk_expand(ex, h);
+        return h;
+    }
+    if (k == node::AST_ERROR) { return h; }
+    if (k == node::AST_BLOCK) {
+        return walk_stmt(ex, h);
+    }
+    if (k == node::AST_CALL) {
+        if (n.a >= 0) { node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a)); }
+        let mut targs: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids2.len()) {
+            walk_type(ex, *n.kids2.get(i));
+            targs.push(*n.kids2.get(i));
+            i += 1;
+        }
+        set_kids2(ex, h, targs);
+        let mut args: vec::Vec<i32> = vec::Vec<i32>::make();
+        i = 0;
+        while (i < n.kids.len()) {
+            let ah = *n.kids.get(i);
+            if (node::get(&ex.nodes, ah).kind == node::AST_SPREAD) {
+                let inner = node::get(&ex.nodes, ah).a;
+                diag(ex, "MACRO-04", "spread outside a macro expansion",
+                     "A `pack...` spread only has meaning inside a macro body.", ah);
+                args.push(walk_expr(ex, inner));
+            } else {
+                args.push(walk_expr(ex, ah));
+            }
+            i += 1;
+        }
+        set_kids(ex, h, args);
+        return h;
+    }
+    if (k == node::AST_AS) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        walk_type(ex, n.b);
+        return h;
+    }
+    if (k == node::AST_SIZEOF) {
+        walk_type(ex, n.a);
+        return h;
+    }
+    if (k == node::AST_STRUCT_INIT) {
+        let mut i: usize = 0;
+        while (i < n.kids2.len()) { walk_type(ex, *n.kids2.get(i)); i += 1; }
+        let mut fields: vec::Vec<i32> = vec::Vec<i32>::make();
+        i = 0;
+        while (i < n.kids.len()) {
+            let fh = *n.kids.get(i);
+            node::set_a(&mut ex.nodes, fh, walk_expr(ex, node::get(&ex.nodes, fh).a));
+            fields.push(fh);
+            i += 1;
+        }
+        set_kids(ex, h, fields);
+        return h;
+    }
+    if (k == node::AST_PATH) {
+        let mut i: usize = 0;
+        while (i < n.kids.len()) { walk_type(ex, *n.kids.get(i)); i += 1; }
+        if (n.a >= 0) { node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a)); }
+        return h;
+    }
+    if (k == node::AST_BINARY || k == node::AST_INDEX) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b));
+        return h;
+    }
+    if (k == node::AST_UNARY || k == node::AST_FIELD_ACC || k == node::AST_BORROW
+        || k == node::AST_DEREF || k == node::AST_HEAP || k == node::AST_RAW_EXPR) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        return h;
+    }
+    if (k == node::AST_ARRAY_LIT) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b));
+        let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) { kids.push(walk_expr(ex, *n.kids.get(i))); i += 1; }
+        set_kids(ex, h, kids);
+        return h;
+    }
+    if (k == node::AST_MACRO_RETURN) {
+        if (n.a >= 0) { node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a)); }
+        return h;
+    }
+    // Leave literals alone.
+    return h;
+}
+
+fn walk_expand(ex: &mut Expander, h: i32) {
+    let n = node::get(&ex.nodes, h);
+    let mut eager: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        eager.push(walk_stmt(ex, *n.kids.get(i)));
+        i += 1;
+    }
+    set_kids(ex, h, eager);
+    if (n.a >= 0) { node::set_a(&mut ex.nodes, h, walk_stmt(ex, n.a)); }
+}
+
+fn walk_stmt(ex: &mut Expander, h: i32) -> i32 {
+    if (h < 0) { return -1; }
+    let n = node::get(&ex.nodes, h);
+    let k = n.kind;
+    if (k == node::AST_MACRO_CALL) { return expand_call(ex, h, 1); }
+    if (k == node::AST_MACRO_EXPAND) { walk_expand(ex, h); return h; }
+    if (k == node::AST_ERROR) { return h; }
+    if (k == node::AST_BLOCK) {
+        let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            kids.push(walk_stmt(ex, *n.kids.get(i)));
+            i += 1;
+        }
+        set_kids(ex, h, kids);
+        return h;
+    }
+    if (k == node::AST_LET) {
+        if (n.a >= 0) { walk_type(ex, n.a); }
+        if (n.b >= 0) { node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b)); }
+        if (n.c >= 0) { walk_else(ex, n.c); }
+        return h;
+    }
+    if (k == node::AST_ASSIGN) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b));
+        if (n.c >= 0) { walk_else(ex, n.c); }
+        return h;
+    }
+    if (k == node::AST_EXPR_STMT) {
+        if (n.c >= 0) {
+            walk_else(ex, n.c);
+        } else if (n.a >= 0 && node::get(&ex.nodes, n.a).kind == node::AST_MACRO_CALL) {
+            node::set_a(&mut ex.nodes, h, expand_call(ex, n.a, 1));
+        } else {
+            node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        }
+        return h;
+    }
+    if (k == node::AST_IF) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        node::set_b(&mut ex.nodes, h, walk_stmt(ex, n.b));
+        if (n.c >= 0) { node::set_c(&mut ex.nodes, h, walk_stmt(ex, n.c)); }
+        return h;
+    }
+    if (k == node::AST_WHILE) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        node::set_b(&mut ex.nodes, h, walk_stmt(ex, n.b));
+        return h;
+    }
+    if (k == node::AST_FOR) {
+        if (n.sval != "") {
+            node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        } else {
+            node::set_a(&mut ex.nodes, h, walk_stmt(ex, n.a));
+            if (n.b >= 0) { node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b)); }
+            if (n.c >= 0) { node::set_c(&mut ex.nodes, h, walk_stmt(ex, n.c)); }
+        }
+        let mut kids: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) { kids.push(walk_stmt(ex, *n.kids.get(i))); i += 1; }
+        set_kids(ex, h, kids);
+        return h;
+    }
+    if (k == node::AST_SWITCH) {
+        node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a));
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            let ah = *n.kids.get(i);
+            let an = node::get(&ex.nodes, ah);
+            let mut pk: usize = 0;
+            while (pk < an.kids.len()) { walk_pattern(ex, *an.kids.get(pk)); pk += 1; }
+            if (an.c >= 0) { node::set_c(&mut ex.nodes, ah, walk_expr(ex, an.c)); }
+            node::set_b(&mut ex.nodes, ah, walk_stmt(ex, an.b));
+            i += 1;
+        }
+        return h;
+    }
+    if (k == node::AST_RETURN || k == node::AST_MACRO_RETURN) {
+        if (n.a >= 0) { node::set_a(&mut ex.nodes, h, walk_expr(ex, n.a)); }
+        return h;
+    }
+    if (k == node::AST_UNCHECKED) {
+        node::set_a(&mut ex.nodes, h, walk_stmt(ex, n.a));
+        return h;
+    }
+    if (k == node::AST_ELSE) { walk_else(ex, h); return h; }
+    return walk_expr(ex, h);
+}
+
+fn walk_item(ex: &mut Expander, h: i32) {
+    if (h < 0) { return; }
+    let n = node::get(&ex.nodes, h);
+    if (n.kind == node::AST_MACRO) { return; }
+    if (n.kind == node::AST_FN || n.kind == node::AST_EXTERN_FN) {
+        if (n.a >= 0) { walk_type(ex, n.a); }
+        let mut i: usize = 0;
+        while (i < n.kids.len()) { walk_type(ex, *n.kids.get(i)); i += 1; }
+        i = 0;
+        while (i < n.kids2.len()) { walk_type(ex, *n.kids2.get(i)); i += 1; }
+        if (n.b >= 0) { node::set_b(&mut ex.nodes, h, walk_stmt(ex, n.b)); }
+        return;
+    }
+    if (n.kind == node::AST_METHODS) {
+        // Methods live in kids2; kids holds the block's generic parameters.
+        let mut i: usize = 0;
+        while (i < n.kids2.len()) { walk_item(ex, *n.kids2.get(i)); i += 1; }
+        return;
+    }
+    if (n.kind == node::AST_CONST) {
+        if (n.b >= 0) { node::set_b(&mut ex.nodes, h, walk_expr(ex, n.b)); }
+        return;
+    }
+    // Struct/enum fields and other items contain types only.
+    walk_type(ex, n.a);
+}
+
+// Hands the expanded node arena to the checker. The growable table cannot be
+// moved through a shared field, so swap in a fresh empty table.
+export fn take_nodes(ex: &mut Expander) -> node::Nodes {
+    return prelude::replace(&mut ex.nodes, node::nodes_make());
+}
+
+export fn run(ex: &mut Expander) -> i32 {
+    // Collect declarations first so a macro may call one declared later.
+    let p = node::get(&ex.nodes, ex.program);
+    let mut i: usize = 0;
+    while (i < p.kids.len()) {
+        let h = *p.kids.get(i);
+        if (node::get(&ex.nodes, h).kind == node::AST_MACRO) { validate_macro(ex, h); }
+        i += 1;
+    }
+    i = 0;
+    while (i < p.kids.len()) {
+        walk_item(ex, *p.kids.get(i));
+        i += 1;
+    }
+    return ex.diags.len() as i32;
+}

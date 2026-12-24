@@ -18,6 +18,10 @@ export const T_RETURN: i32 = 3;
 export const T_BREAK: i32 = 4;
 export const T_CONTINUE: i32 = 5;
 export const T_END: i32 = 6;
+// A scoped macro return edges to the expansion's end block, then execution
+// continues in the caller. The move analysis must not treat it as a function
+// exit.
+export const T_MACRO_RETURN: i32 = 7;
 
 copy struct Instr {
     node: i32;      // AST statement handle
@@ -33,6 +37,9 @@ export struct Block {
 
 export struct Cfg {
     blocks: vec::Vec<Block>;
+    // Active macro expansions' end blocks. Like `brks`/`conts`, this stack is
+    // only used while building: a macro return gets an edge to the nearest end.
+    exp_ends: vec::Vec<i32>;
 }
 
 fn add_block(c: &mut Cfg) -> i32 {
@@ -62,7 +69,10 @@ fn terminate(c: &mut Cfg, b: i32, t: i32) {
 // initialized on every path.
 export fn build(nodes: &node::Nodes, body: i32,
                 params: &vec::Vec<i32>) -> Cfg {
-    let mut c = Cfg { .blocks = vec::Vec<Block>::make() };
+    let mut c = Cfg {
+        .blocks = vec::Vec<Block>::make(),
+        .exp_ends = vec::Vec<i32>::make(),
+    };
     let entry = add_block(&mut c);
     let mut i: usize = 0;
     while (i < params.len()) {
@@ -100,6 +110,71 @@ fn enter_pattern(c: &mut Cfg, nodes: &node::Nodes, h: i32, b: i32, depth: i32) {
 fn simple(c: &mut Cfg, cur: i32, h: i32, depth: i32) -> i32 {
     push_instr(c, cur, h, -1, depth);
     return cur;
+}
+
+// Lower a macro expansion into the CFG at the point where its expression is
+// evaluated. The body's own statements become ordinary instructions, so the
+// move/loan analyses see eager bindings and `return`s. Its `AST_MACRO_RETURN`
+// nodes branch to the expansion's end block, not the function's return.
+fn lower_expand(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32,
+                depth: i32, brks: &mut vec::Vec<i32>,
+                conts: &mut vec::Vec<i32>) -> i32 {
+    let n = node::get(nodes, h);
+    let mut b = cur;
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        b = stmt(c, nodes, *n.kids.get(i), b, depth, brks, conts);
+        i += 1;
+    }
+    let end = add_block(c);
+    c.exp_ends.push(end);
+    let b2 = stmt(c, nodes, n.a, b, depth, brks, conts);
+    c.exp_ends.pop();
+    if (c.blocks.get(b2 as usize).term == T_NEXT) { edge(c, b2, end); }
+    return end;
+}
+
+// Finds expansion expressions nested anywhere in an expression and lowers
+// them before the enclosing statement instruction.
+fn hoist_expr(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32,
+              depth: i32, brks: &mut vec::Vec<i32>,
+              conts: &mut vec::Vec<i32>) -> i32 {
+    if (h < 0) { return cur; }
+    let n = node::get(nodes, h);
+    let k = n.kind;
+    if (k == node::AST_MACRO_EXPAND) {
+        return lower_expand(c, nodes, h, cur, depth, brks, conts);
+    }
+    if (k == node::AST_ERROR) { return cur; }
+    // `&&`/`||` evaluate their right operand conditionally. Hoisting an
+    // expansion from there would make the move analysis think a short-circuited
+    // move always happened. The left operand is unconditional.
+    if (k == node::AST_BINARY && (n.sval == "&&" || n.sval == "||")) {
+        return hoist_expr(c, nodes, n.a, cur, depth, brks, conts);
+    }
+    let mut b = hoist_expr(c, nodes, n.a, cur, depth, brks, conts);
+    b = hoist_expr(c, nodes, n.b, b, depth, brks, conts);
+    b = hoist_expr(c, nodes, n.c, b, depth, brks, conts);
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        b = hoist_expr(c, nodes, *n.kids.get(i), b, depth, brks, conts);
+        i += 1;
+    }
+    i = 0;
+    while (i < n.kids2.len()) {
+        b = hoist_expr(c, nodes, *n.kids2.get(i), b, depth, brks, conts);
+        i += 1;
+    }
+    return b;
+}
+
+fn hoist_else(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32,
+              depth: i32, brks: &mut vec::Vec<i32>,
+              conts: &mut vec::Vec<i32>) -> i32 {
+    if (h < 0) { return cur; }
+    let n = node::get(nodes, h);
+    if (n.ival == 4) { return hoist_expr(c, nodes, n.a, cur, depth, brks, conts); }
+    return hoist_expr(c, nodes, n.b, cur, depth, brks, conts);
 }
 
 fn branch(c: &mut Cfg, cur: i32, h: i32, depth: i32,
@@ -159,6 +234,24 @@ fn stmt(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32, depth: i32,
     if (h < 0) { return cur; }
     let n = node::get(nodes, h);
     let k = n.kind;
+    if (k == node::AST_LET) {
+        let mut b = cur;
+        if (n.b >= 0) { b = hoist_expr(c, nodes, n.b, b, depth, brks, conts); }
+        if (n.c >= 0) { b = hoist_else(c, nodes, n.c, b, depth, brks, conts); }
+        return simple(c, b, h, depth);
+    }
+    if (k == node::AST_ASSIGN) {
+        let mut b = hoist_expr(c, nodes, n.a, cur, depth, brks, conts);
+        if (n.b >= 0) { b = hoist_expr(c, nodes, n.b, b, depth, brks, conts); }
+        if (n.c >= 0) { b = hoist_else(c, nodes, n.c, b, depth, brks, conts); }
+        return simple(c, b, h, depth);
+    }
+    if (k == node::AST_EXPR_STMT) {
+        let mut b = cur;
+        if (n.c >= 0) { b = hoist_else(c, nodes, n.c, b, depth, brks, conts); }
+        else if (n.a >= 0) { b = hoist_expr(c, nodes, n.a, b, depth, brks, conts); }
+        return simple(c, b, h, depth);
+    }
     if (k == node::AST_BLOCK) {
         push_instr(c, cur, -1, -1, depth);   // scope enter
         let mut b = cur;
@@ -174,10 +267,12 @@ fn stmt(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32, depth: i32,
     }
     if (k == node::AST_UNCHECKED) { return stmt(c, nodes, n.a, cur, depth, brks, conts); }
     if (k == node::AST_IF) {
-        return branch(c, cur, n.a, depth, n.b, n.c, nodes, brks, conts);
+        let b = hoist_expr(c, nodes, n.a, cur, depth, brks, conts);
+        return branch(c, b, n.a, depth, n.b, n.c, nodes, brks, conts);
     }
     if (k == node::AST_WHILE) {
-        return loop(c, cur, h, -1, n.a, -1, n.b, -1, nodes, brks, conts);
+        let b = hoist_expr(c, nodes, n.a, cur, depth, brks, conts);
+        return loop(c, b, h, -1, n.a, -1, n.b, -1, nodes, brks, conts);
     }
     if (k == node::AST_FOR) {
         // A range/iterable loop has a binding name and no explicit condition;
@@ -191,13 +286,14 @@ fn stmt(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32, depth: i32,
         return loop(c, cur, h, n.a, n.b, n.c, body, -1, nodes, brks, conts);
     }
     if (k == node::AST_SWITCH) {
-        push_instr(c, cur, h, -1, depth);  // scrutinee
+        let b0 = hoist_expr(c, nodes, n.a, cur, depth, brks, conts);
+        push_instr(c, b0, h, -1, depth);  // scrutinee
         let mb = add_block(c);
         let mut i: usize = 0;
         while (i < n.kids.len()) {
             let arm = node::get(nodes, *n.kids.get(i));
             let ab = add_block(c);
-            edge(c, cur, ab);
+            edge(c, b0, ab);
             let mut pk: usize = 0;
             while (pk < arm.kids.len()) {
                 enter_pattern(c, nodes, *arm.kids.get(pk), ab, depth);
@@ -210,8 +306,20 @@ fn stmt(c: &mut Cfg, nodes: &node::Nodes, h: i32, cur: i32, depth: i32,
         return mb;
     }
     if (k == node::AST_RETURN) {
-        let b = simple(c, cur, h, depth);
+        let mut b = cur;
+        if (n.a >= 0) { b = hoist_expr(c, nodes, n.a, b, depth, brks, conts); }
+        b = simple(c, b, h, depth);
         terminate(c, b, T_RETURN);
+        return b;
+    }
+    if (k == node::AST_MACRO_RETURN) {
+        let mut b = cur;
+        if (n.a >= 0) { b = hoist_expr(c, nodes, n.a, b, depth, brks, conts); }
+        b = simple(c, b, h, depth);
+        terminate(c, b, T_MACRO_RETURN);
+        if (c.exp_ends.len() > 0) {
+            edge(c, b, *c.exp_ends.get(c.exp_ends.len() - 1));
+        }
         return b;
     }
     if (k == node::AST_BREAK) {

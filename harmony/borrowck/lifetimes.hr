@@ -389,6 +389,14 @@ fn scan_stmt(l: &mut Lifetimes, c: &check::Checker, h: i32, depth: i32) {
         while (i < n.kids.len()) { scan_stmt(l, c, *n.kids.get(i), depth + 1); i += 1; }
         return;
     }
+    if (n.kind == node::AST_MACRO_EXPAND) {
+        // Expansion locals live only until the call expression ends, so they
+        // are one lexical level deeper than the enclosing statement.
+        let mut i: usize = 0;
+        while (i < n.kids.len()) { scan_stmt(l, c, *n.kids.get(i), depth + 1); i += 1; }
+        scan_stmt(l, c, n.a, depth + 1);
+        return;
+    }
     if (n.kind == node::AST_LET || n.kind == node::AST_PAT_BIND
         || (n.kind == node::AST_FOR && n.sval != "")) {
         let r = new_region(l, depth, TAG_LOCAL, h);
@@ -537,6 +545,31 @@ fn pr_name(l: &Lifetimes, c: &check::Checker, h: i32) -> &str {
     return "";
 }
 
+// The region of an expression macro's value: every scoped macro return
+// contributes its expression's region. Nested blocks/ifs/switches are walked
+// so all returning paths count.
+fn macro_region(l: &mut Lifetimes, c: &mut check::Checker, h: i32) -> i32 {
+    if (h < 0) { return 0; }
+    let n = node::get(&c.nodes, h);
+    let mut r: i32 = 0;
+    if (n.kind == node::AST_MACRO_RETURN) {
+        return eval_expr(l, c, n.a);
+    }
+    let ra = macro_region(l, c, n.a);
+    let rb = macro_region(l, c, n.b);
+    let rc = macro_region(l, c, n.c);
+    if (ra != 0) { r = ra; }
+    if (rb != 0) { r = shorten(&*l, r, rb); }
+    if (rc != 0) { r = shorten(&*l, r, rc); }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) {
+        let rr = macro_region(l, c, *n.kids.get(i));
+        if (rr != 0) { r = shorten(&*l, r, rr); }
+        i += 1;
+    }
+    return r;
+}
+
 fn eval_expr(l: &mut Lifetimes, c: &mut check::Checker, h: i32) -> i32 {
     if (h < 0) { return 0; }
     let cached = node_r(&*l, h);
@@ -594,6 +627,12 @@ fn eval_expr(l: &mut Lifetimes, c: &mut check::Checker, h: i32) -> i32 {
         if (r == 0) { r = rr; }
     } else if (n.kind == node::AST_UNARY || n.kind == node::AST_AS) {
         r = eval_expr(l, c, n.a);
+    } else if (n.kind == node::AST_MACRO_EXPAND) {
+        // Eager bindings belong to the expansion, then the value comes from
+        // the scoped return paths.
+        let mut i: usize = 0;
+        while (i < n.kids.len()) { eval_stmt(l, c, *n.kids.get(i)); i += 1; }
+        r = macro_region(l, c, n.a);
     }
     if (r != 0) { set_node_r(l, h, r); }
     return r;
@@ -631,7 +670,14 @@ fn eval_stmt(l: &mut Lifetimes, c: &mut check::Checker, h: i32) {
     let n = node::get(&c.nodes, h);
     if (n.kind == node::AST_LET) {
         let r = eval_expr(l, c, n.b);
-        if (r != 0 && decl_is_ref(&*c, h)) { set_decl_r(l, h, r); }
+        if (r != 0 && decl_is_ref(&*c, h)) {
+            let old = decl_r(&*l, h);
+            if (old != 0 && region_depth(&*l, r) > region_depth(&*l, old)) {
+                report(l, c, "LIFE-01", "a reference is leaving its scope",
+                       "the borrowed value dies before this binding does", h);
+            }
+            set_decl_r(l, h, r);
+        }
     } else if (n.kind == node::AST_ASSIGN) {
         let r = eval_expr(l, c, n.b);
         let root = place_root(&*c, n.a);
@@ -662,6 +708,8 @@ fn eval_stmt(l: &mut Lifetimes, c: &mut check::Checker, h: i32) {
         }
         let r = eval_expr(l, c, n.a);
         check_return(l, c, h, r);
+    } else if (n.kind == node::AST_MACRO_RETURN) {
+        let _ = eval_expr(l, c, n.a);
     } else {
         eval_expr(l, c, h);
     }

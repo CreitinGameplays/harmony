@@ -1040,16 +1040,14 @@ and (c) treat the latest compiler release as the next seed.
     A foreign `trait` block gets the `NAME-02` hint. No codegen changes.
     `tests/harmony-final/v1.sh` covers three accepted programs and five
     rejections. No v1 compiler features remain.
-  - Scoped AST macros (docs/harmony.md §20.5): **front end implemented;
-    expansion pending.** The lexer emits `#` and `...`; the parser accepts all
-    four declaration forms, every parameter kind, packs, and `#path(...)` call
-    sites; the loader qualifies imported macros; the checker registers
-    declarations, validates parameter lists and argument count/kind/position,
-    and then stops every well-formed call with a deliberate `ICE-01` marked
-    `// TODO`. `MACRO-01`/`MACRO-02` and `NAME-01`/`NAME-03` cover the
-    rejections, and `tests/harmony/macro.sh` is wired into `make test`.
-    Hygiene, lazy `code`/`block`, pack unrolling/spread, provenance, and the
-    depth limit (`MACRO-03`/`MACRO-04`) remain.
+  - Scoped AST macros (docs/harmony.md §20.5): **implemented, including
+    expansion.** The lexer emits `#` and `...`; the parser accepts all four
+    declaration forms, every parameter kind, packs, and `#path(...)` call
+    sites; the loader qualifies imported macros; stage 3.5 expands calls
+    inline before checking with hygiene, lazy `code`/`block`, pack
+    unrolling/spread, caller-origin provenance, and the depth limit.
+    `MACRO-01..04` and `NAME-01`/`NAME-03` cover the rejections, and
+    `tests/harmony/macro.sh` (79 checks) is wired into `make test`.
   - Editor grammar (Zed / tree-sitter): syntax highlight now covers all v1
     forms — including the `fn(Params) -> Ret` type and `abilities` blocks —
     and the macro tokens. `~/tree-sitter-harmony` and the

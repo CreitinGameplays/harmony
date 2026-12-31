@@ -52,7 +52,8 @@ env:
 
 jobs:
   # -------------------------------------------------------------------------
-  # Build. Debian testing supplies llvm-config/clang for the LLVM-C backend.
+  # Build. The frozen seed needs libLLVM.so.21.1. Use versioned packages
+  # from Debian unstable rather than the moving default LLVM toolchain.
   # fasm/patchelf are kept so this workflow still runs on the archived
   # legacy/bootstrap branch, whose tree builds c2x-seed from assembly.
   # -------------------------------------------------------------------------
@@ -64,15 +65,16 @@ jobs:
       github.event_name != 'workflow_dispatch' &&
       github.ref != 'refs/tags/v0.3.3'
     runs-on: ubuntu-latest
-    container: debian:testing
+    container: debian:sid
     steps:
       - name: Install toolchain
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git make gcc clang llvm-dev liblld-dev fasm \
+            ca-certificates curl git make gcc clang-21 llvm-21-dev liblld-21-dev fasm \
             python3 python-is-python3 file xxd patchelf
           rm -rf /var/lib/apt/lists/*
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
           JOBS=$(nproc)
           if [ "$JOBS" -gt 32 ]; then JOBS=32; fi
           echo "JOBS=$JOBS" >> "$GITHUB_ENV"
@@ -109,16 +111,17 @@ jobs:
       github.ref != 'refs/tags/v0.3.3'
     needs: build
     runs-on: ubuntu-latest
-    container: debian:testing
+    container: debian:sid
     timeout-minutes: 60
     steps:
       - name: Install toolchain
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git make gcc clang llvm-dev liblld-dev fasm \
+            ca-certificates curl git make gcc clang-21 llvm-21-dev liblld-21-dev fasm \
             python3 python-is-python3 file xxd
           rm -rf /var/lib/apt/lists/*
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
           JOBS=$(nproc)
           if [ "$JOBS" -gt 32 ]; then JOBS=32; fi
           echo "JOBS=$JOBS" >> "$GITHUB_ENV"
@@ -132,6 +135,7 @@ jobs:
           name: harmony-build-${{ github.sha }}
           path: build-artifacts/
       - name: Restore build outputs
+        id: restore
         run: |
           mkdir -p build/seed
           cp build-artifacts/harmony build/
@@ -144,6 +148,9 @@ jobs:
           touch build/harmony build/seed/harmony-seed
       - name: make test
         run: make -j"$JOBS" test
+      - name: make test-fuzz2
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: make -j"$JOBS" test-fuzz2
 
   # -------------------------------------------------------------------------
   # Manual tag preparation. Runs only on the default branch. It does not
@@ -206,15 +213,16 @@ jobs:
        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     needs: [build, test]
     runs-on: ubuntu-latest
-    container: debian:testing
+    container: debian:sid
     steps:
       - name: Install toolchain
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git make gcc clang llvm-dev liblld-dev fasm \
+            ca-certificates curl git make gcc clang-21 llvm-21-dev liblld-21-dev fasm \
             python3 python-is-python3 file xxd patchelf
           rm -rf /var/lib/apt/lists/*
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

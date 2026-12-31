@@ -24,5 +24,6 @@ produced it.
 
 The seed is linked against LLVM/LLD 21 (`libLLVM.so.21.1`) with an RPATH
 resolved by the build environment's `llvm-config`; rebuilding with a different
-LLVM major produces a compiler with that major's codegen. The CI image installs
-`llvm-dev`/`liblld-dev` to match.
+LLVM major produces a compiler with that major's codegen. CI installs
+`clang-21`, `llvm-21-dev`, and `liblld-21-dev` and puts that toolchain first on
+`PATH`. Unversioned packages can advance to a major the frozen seed cannot load.

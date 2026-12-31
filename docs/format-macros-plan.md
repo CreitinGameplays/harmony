@@ -118,8 +118,9 @@ output must use deterministic field order.
 - [x] Qualify a macro-capable seed **before** migrating the compiler’s own
   source. The frozen seed must be able to parse and expand everything it
   compiles. Do not edit the retired bootstrap compiler or silently change the
-  pinned seed. `stage0-v2` (assets `harmony-seed` and `SHA256SUMS`) is that
-  macro-capable seed, and `make verify-seed` checks the pin.
+  pinned seed. `stage0-v2` (assets `harmony-seed` and `SHA256SUMS`) introduced
+  macro support; `stage0-v3` is the folded-module seed that compiles the tree
+  after the merge, and `make verify-seed` checks the pin.
 - [x] Migrate the compiler, library, tests, fuzz generators, and maintained
   examples. Golden outputs stayed byte-identical, with embedded final newlines
   dropped where the old fixture already expected one.

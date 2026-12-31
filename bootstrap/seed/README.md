@@ -6,16 +6,17 @@ legacy `c2x-seed` → `harmony-base` bootstrap, which is preserved on the
 `legacy/bootstrap` branch and tagged `legacy/bootstrap-final`.
 
 The binary is **not stored in this repository**. It is published as a release
-asset on the `stage0-v2` tag and downloaded on demand by `make harmony` into
+asset on the `stage0-v3` tag and downloaded on demand by `make harmony` into
 gitignored `build/seed/`. This directory keeps only its provenance:
 
 - `SHA256SUMS` — the exact bytes every build verifies before executing the seed.
-- [release](https://github.com/CreitinGameplays/harmony/releases/tag/stage0-v2) — `harmony-seed` and the same checksum file.
+- [release](https://github.com/CreitinGameplays/harmony/releases/tag/stage0-v3) — `harmony-seed` and the same checksum file.
 
-`stage0-v2` is the macro-capable beta seed: it understands scoped AST macros
-and the staged format prelude, so the self-hosted compiler source can migrate
-from legacy print/format calls to `#print`/`#format` and friends without
-editing or freezing the earlier `stage0-v1` seed.
+`stage0-v3` is the macro-capable beta seed with the folded formatter modules:
+it resolves the `fmt::` formatting helpers and the `fmt.hr`/`io.hr` macro
+prelude, so the compiler source no longer needs the temporary
+`fmt_macros`/`fmt_integer`/`fmt_float`/`io_macros` modules. Its predecessor
+`stage0-v2` remains available for the earlier staged macro source transition.
 
 `make verify-seed` checks the fetched (or locally supplied) binary. Pin a
 local copy for offline builds with `make SEED_BIN=/path/to/harmony-seed ...`;

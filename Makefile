@@ -11,7 +11,7 @@
 # SEED_BIN can point at a local copy for offline builds; otherwise the seed is
 # fetched from SEED_URL and verified against the committed checksum.
 SEED_BIN    ?= $(CURDIR)/build/seed/harmony-seed
-SEED_URL    ?= https://github.com/CreitinGameplays/harmony/releases/download/stage0-v2/harmony-seed
+SEED_URL    ?= https://github.com/CreitinGameplays/harmony/releases/download/stage0-v3/harmony-seed
 SEED_SUM    := bootstrap/seed/SHA256SUMS
 SEED_SHA256 := $(shell cut -d' ' -f1 $(SEED_SUM))
 HARMONY_SRC := $(shell find harmony library -name '*.hr' -o -name '*.harmony' 2>/dev/null)

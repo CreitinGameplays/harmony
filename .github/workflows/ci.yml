@@ -1,7 +1,7 @@
 # Harmony CI — build, test, package and publish a GitHub release.
 #
 # The canonical build is seed-only: `harmony` is rebuilt from the stage-0 seed
-# published on the stage0-v2 release and verified via bootstrap/seed/. The
+# published on the stage0-v3 release and verified via bootstrap/seed/. The
 # legacy c2x-seed/harmony-base toolchain
 # is archived on the `legacy/bootstrap` branch (tag `legacy/bootstrap-final`)
 # and has no lane in this workflow.

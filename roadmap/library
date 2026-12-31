@@ -21,18 +21,18 @@ Windows/macOS backends and the remaining `std` modules are still future work.
 | Area | Path | Status | Notes |
 |---|---|---|---|
 | core | `core/prelude.hr` | `[/]` | `swap`/`replace` live here; `Maybe`/`Outcome` are compiler-registered templates; `trap`/`assert`/`unreachable`/`exit` are compiler builtins. |
-| core | `core/mem.hr` | `[/]` | Chunked arena used by the compiler; still calls `alloc`/`dealloc`, so it is not yet part of an allocation-free `core.hlib`. |
+| core | `core/mem.hr` | `[/]` | Chunked arena used by the compiler; still calls `alloc`/`dealloc`. L0 decision: arena moves to compiler-internal `harmony/driver/arena.hr`; `core/mem.hr` keeps only allocation-free helpers. |
 | core | `core/raw.hr` | `[ ]` | Raw intrinsics (`Raw::null`, `is_null`, `plus`/`minus`, `read`/`write`, `reinterpret`, volatile variants) are compiler methods/builtins today. |
 | core | `core/num.hr` | `[ ]` | Numeric checked/wrapping/saturating methods and narrow/wrap/sat/approx are not yet library modules. |
-| core | `core/cmp.hr` | `[ ]` | `min`/`max`/`clamp`/`Ordering` helpers missing. |
+| core | `core/cmp.hr` | `[ ]` | `min`/`max`/`clamp`/`Ordering` helpers missing. L0 decision: plain `Ordering` enum lives here, not as compiler magic. |
 | core | `core/char.hr` | `[ ]` | Character classification/case helpers missing. |
-| core | `core/str.hr` | `[/]` | Byte helpers and `String` exist here; `String` owns a `Vec<u8>` and must move to `alloc/`. UTF-8 validation/chars/split helpers need the new split. |
+| core | `core/str.hr` | `[/]` | Byte helpers and `String` exist here; `String` owns a `Vec<u8>` and must move to `alloc/string.hr` (L0: atomic split, no shims). UTF-8 validation/chars/split helpers need the new split. |
 | core | `core/slice.hr` | `[ ]` | Slice helpers, iterators, `split_at_mut`, `sort_by` missing. |
-| core | `core/range.hr` | `[ ]` | `Range`/`RangeInclusive` lowering targets not yet library structs. |
-| core | `core/fmt.hr` | `[/]` | Formatting helpers, `FmtSpec`/`FmtStyle`, and `#write`/`#writeln` macros exist; `Formatter`/`show`/`show_spec` protocol still uses the `str::String` sink shape. |
+| core | `core/range.hr` | `[ ]` | `Range`/`RangeInclusive` library structs missing; L0: syntax stays a direct lowering in v1 while explicit structs use `next`. |
+| core | `core/fmt.hr` | `[/]` | Formatting helpers, `FmtSpec`/`FmtStyle`, and `#write`/`#writeln` macros exist. L0: sink boundary is the structural `write_str`/`write_byte` protocol; no required concrete `Formatter` type. |
 | core | `core/trap.hr` | `[/]` | Added `TrapCode`, `Location`, and the freestanding `on_trap` contract; trap/assert/unreachable builtins still lower via compiler/runtime hooks. |
 | core | `core/macros.hr` | `[ ]` | Core helper macros (`#or_else`, `#all_true`, `#debug_assert`, …) missing. |
-| core | `core/vec.hr` | `[/]` | Working `Vec<T>` used heavily by the compiler; belongs in `alloc/vec.hr` under the target split. |
+| core | `core/vec.hr` | `[/]` | Working `Vec<T>` used heavily by the compiler; L0 decision: atomic move to `alloc/vec.hr`, no compatibility shim. |
 | core | `core/fmt_debug.hr` | `[/]` | Allocation-free debug segments; keep as an internal `fmt` helper or fold into `fmt.hr`. |
 | alloc | `alloc/string.hr` | `[/]` | Currently only the `#format` macro re-export; `String` itself still lives in `core/str.hr`. |
 | alloc | `alloc/alloc.hr` | `[ ]` | Allocator hook/OOM policy (`ALLOC-01` exists; freestanding `harmony_alloc`/`harmony_dealloc` bridge exists). |
@@ -137,17 +137,101 @@ backend modules per OS/arch), then make `std` modules depend on that adapter.
       and map each to an OS/arch adapter requirement. *(First slice landed:
       portable `rt.c` + `rt_linux_x86_64.c`, `std/sys.hr` facade, driver temp/
       clang/path generalization, target-derived CPU/triple, `__SIZE_TYPE__`.)*
-- [ ] Decide the target/backend selection mechanism for future Windows/macOS
+- [x] Decide the target/backend selection mechanism for future Windows/macOS
       support (no ad-hoc conditional-compilation syntax inside common library
-      code).
-- [ ] Decide the migration strategy for compiler-facing `String`/`Vec`/arena
+      code). → **Build/link-time target-selected backend objects/modules behind
+      the `lc_os_*` ABI**; no `cfg` in `.hr`. See Decision 1 below.
+- [x] Decide the migration strategy for compiler-facing `String`/`Vec`/arena
       imports (compatibility shims vs one atomic import update) and whether a
-      new seed qualification/release is needed.
-- [ ] Decide the `Formatter` sink boundary: keep `str::String`-shaped sinks as
+      new seed qualification/release is needed. → **One atomic import
+      migration per phase, no shims; arena moves compiler-internal; qualify a
+      seed after landing, publish only with explicit confirmation.** See
+      Decision 2.
+- [x] Decide the `Formatter` sink boundary: keep `str::String`-shaped sinks as
       a compatibility path or introduce a true `Formatter` trait/struct with a
-      sink adapter before `fmt.hr` is split.
-- [ ] Decide `Range`/`RangeInclusive` lowering: compiler lowering targets
-      versus prelude structs, and whether `Ordering` joins `cmp.hr`.
+      sink adapter before `fmt.hr` is split. → **Keep the structural sink
+      protocol (`write_str`/`write_byte`), no concrete `Formatter` object.**
+      See Decision 3.
+- [x] Decide `Range`/`RangeInclusive` lowering: compiler lowering targets
+      versus prelude structs, and whether `Ordering` joins `cmp.hr`. → **Library
+      structs in `core/range.hr`; range syntax stays a direct compiler lowering
+      in v1; `Ordering` lives in `core/cmp.hr`.** See Decision 4.
+
+### L0 decision record
+
+**Decision 1 — target/backend selection.** The platform boundary is the
+`lc_os_*` runtime ABI (plus `lc_platform_*` and `lc_thread_*`). Backends are
+separate files/objects selected at build/link time, never by source-level
+conditional compilation in common `.hr` modules:
+
+- Runtime: the host compiler selects one backend fragment in `rt.c` (today
+  Linux x86-64 → `rt_linux_x86_64.c`; future `rt_windows_x86_64.c`,
+  `rt_macos_*.c`). Preprocessor `#if` is allowed only inside this backend
+  selection file and platform backend code.
+- Harmony library: every common module imports the same `std/sys.hr` facade,
+  which declares only the `lc_os_*` ABI. A target (given by `--target=` or the
+  host triple / future `chord` manifest) selects the backend module/object and
+  links its `lc_os_*` definitions. Target facts needed in Harmony code are
+  exposed as runtime queries/constants (`sys::host_triple()`,
+  `sys::path_separator()`, `sys::find_program()`), not inline `cfg` checks.
+- The compiler binary itself is hosted and uses the host backend at build time;
+  cross-compiled user programs link the target backend once it exists.
+  `tests/kernel-x86_64/` stays a deliberately target-specific gate.
+
+**Decision 2 — `String`/`Vec`/arena migration.** Harmony modules have no
+`pub use`/re-export or type-alias surface, so compatibility shims would mean
+duplicating types/methods or adding compiler magic. Therefore each phase does
+**one atomic import migration** (library, compiler, tests, and prelude paths in
+`harmony/driver/pipeline.hr` in the same change), with no dual-location
+shims:
+
+- Order: `core/vec.hr` → `alloc/vec.hr`; then split `core/str.hr` into
+  allocation-free `core/str.hr` (byte/UTF-8 views) + `alloc/string.hr` (owned
+  `String` over `Vec<u8>`); move `std/shared.hr` and `std/nd.hr` to `alloc/`.
+- The chunk arena currently in `core/mem.hr` is **compiler substrate, not
+  `core.hlib`**: move it to a hosted compiler module (planned
+  `harmony/driver/arena.hr`), leaving allocation-free helpers in
+  `core/mem.hr` and allocator policy in `alloc/alloc.hr`.
+- Seed policy: a library move changes compiler source, so after it lands run
+  `make harmony` + `make qualify-seed` (stage1 == stage2 == stage3) and the
+  focused suites. Keep the pinned `stage0-v3` seed usable to build the moved
+  tree; do **not** publish a new seed/release without explicit confirmation.
+  (The migration does not require publishing a seed immediately; advancing the
+  pinned seed does.)
+
+**Decision 3 — `Formatter` sink boundary.** Keep the **structural sink
+protocol**, not a concrete `Formatter` trait/object: a sink is any mutable value
+with `write_str(&mut self, &str)` and `write_byte(&mut self, u8)`; the
+`#__format_into` intrinsic keeps lowering to those two method calls. Custom
+types provide `show(&self, sink)` / `show_spec(&self, sink, fmt::FmtSpec)` using
+the same sink parameter shape (`fmt::FmtSpec` is metadata, not a sink). This is
+allocation-free, works with `str::String`, `io::Stdout`, and user sinks without
+dynamic dispatch or generic-method plumbing, and avoids a `core → alloc`
+dependency for formatting. A generic `Formatter<S>` convenience wrapper may be
+added later without changing the protocol; it must not become a required
+compiler type. Docs §19.8.5/§19.8.6 are updated to match this decision.
+
+**Decision 4 — ranges and `Ordering`.** `Range<T>` and `RangeInclusive<T>` are
+ordinary library structs in `core/range.hr` (fields `start`/`end`, `next` ->
+`Maybe<T>` for the iterator protocol), with no compiler magic attributes.
+For v1, `a..b`/`a..=b` remain **syntax handled directly** by the checker/codegen
+for `for`, indexing/slicing, ND views, and patterns; forming a range value from
+the syntax is still `TYPE-05` and can be enabled later by lowering to these
+structs without changing their API. Explicit `Range`/`RangeInclusive` values
+can use the ordinary `next` iteration protocol. `Ordering` (Less/Equal/Greater)
+is a plain enum defined in `core/cmp.hr` alongside `min`/`max`/`clamp`; it is
+not a compiler-builtin enum, and `prelude.hr` may preload `cmp.hr` later rather
+than duplicating it. The compiler keeps no `Ordering` magic.
+
+**Dependency map (target split).**
+
+| Module | May depend on | Must not depend on |
+|---|---|---|
+| `core/{prelude,trap,raw,num,cmp,char,str,slice,range,fmt,macros}` | compiler intrinsics, fixed arrays, other `core` modules | `alloc`, `alloc/vec`/`String`, `std`, OS/runtime |
+| `alloc/{alloc,heap,vec,string,shared,nd,collections/*}` | `core`, `alloc`, allocator hook (`alloc<T>`/`dealloc<T>`, `harmony_alloc`/`dealloc`) | files/OS/threads/clock/net, `std/sys` |
+| `std/{sys,io,fs,path,env,process,time,rand,net,sync}` | `core`, `alloc`, `lc_os_*`/`lc_thread_*` backend ABI | hardcoded Linux/POSIX constants or paths in common code |
+| `std/math` | `core`, platform math backend (`libm` wrapper) | OS files/process |
+| `harmony/driver/*` (compiler-only) | `core`, `alloc`, `std` facade, compiler internals | platform syscalls/paths directly |
 
 ### L1 — `library/core` allocation-free foundation `[ ]`
 
@@ -296,20 +380,27 @@ call Linux/POSIX APIs directly.
       cross-platform audit finds no hardcoded Linux/POSIX/x86-64 assumptions
       outside explicitly named platform backends and the x86-64 kernel test.
 
-## Open questions for the next planning step
+## Planning questions (resolved in L0)
 
-1. Should `library/core/vec.hr` and `library/core/str.hr` be moved in one
-   atomic import migration, or should `core` keep temporary compatibility
-   re-exports until a qualified seed exists?
-2. Is `Formatter` a concrete struct with a sink object, or a generic
-   `write_str`/`write_byte` protocol? The current formatting macros use the
-   latter; decide before splitting `fmt.hr`.
-3. Which compiler-recognized lang items (`Heap`, `Maybe`/`Outcome`, `trap`,
-   `assert`, `unreachable`, `exit`, `drop`/`leak`, `Range`) move into ordinary
-   library code, and which must stay intrinsics for soundness/location data?
-4. What is the first implementation slice after planning: `core/raw.hr` +
-   `core/cmp.hr` + `core/char.hr`, or the `Vec`/`String` `core → alloc` move?
-5. What is the OS-adapter shape for Windows/macOS: a `std::sys` facade over
-   per-platform modules, separate `.hlib`/backend packages selected by the
-   target, or another target-configured mechanism? Decide before adding any
-   platform-specific branch to common `std` modules.
+All planning questions from the first L0 pass are now closed:
+
+1. **`Vec`/`String` move:** one atomic import migration per phase, no
+   compatibility re-exports (Decision 2).
+2. **`Formatter`:** keep the structural `write_str`/`write_byte` sink protocol;
+   no concrete `Formatter` type required (Decision 3).
+3. **Compiler-recognized lang items:** definitions of `Vec`, `String`,
+   `Range`/`RangeInclusive`, `Ordering`, `FmtSpec`, `TrapCode`/`Location`, and
+   collection iterators are ordinary library code. Compiler/backend keeps only
+   soundness or lowering intrinsics: `Maybe`/`Outcome` template registration
+   (plus niche/`else` desugaring), `Heap<T>` heap/auto-deref/cleanup lang item
+   while methods live in `alloc/heap.hr`, `trap`/`assert`/`unreachable`/`exit`
+   (source-location capture and trap bridge), `drop`/`leak` ownership actions,
+   `alloc<T>`/`dealloc<T>` and `harmony_alloc`/`harmony_dealloc` lowering,
+   raw pointer/sizeof intrinsics, and the `for`/`next` and range-syntax
+   desugaring. `swap`/`replace` are ordinary prelude functions.
+4. **First implementation slice after L0:** allocation-free leaf modules
+   `core/raw.hr` + `core/num.hr` + `core/cmp.hr` + `core/char.hr`, then the
+   `core/str`/slice/range/fmt split, then the L2 atomic `Vec`/`String` move.
+5. **OS-adapter shape:** stable `lc_os_*` ABI behind a single `std/sys.hr`
+   facade, with target-selected backend files/objects; no `cfg` in `.hr`
+   (Decision 1).

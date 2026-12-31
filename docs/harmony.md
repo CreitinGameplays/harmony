@@ -2966,9 +2966,9 @@ any — the compiler must keep.
 | `Vec<T>` | The whole implementation, using `unchecked` (`MiniVec` in §17.8 is the template) | Nothing |
 | `String` | A wrapper over `Vec<u8>` that guarantees valid UTF-8 | Nothing |
 | `Heap<T>` | A struct holding `raw mut T`, with `cleanup`, `into_raw`, `from_raw` | The `heap(x)` intrinsic and the `*h` / auto-deref rule |
-| `Range`, `RangeInclusive` | Structs with a `next` method | `a..b` syntax lowers to constructing them |
+| `Range`, `RangeInclusive` | Structs in `core/range.hr` with `start`/`end` and `next` | Range syntax in `for`/indexing/ND views/patterns is lowered directly in v1; constructing range values from syntax is future work |
 | `Iter`, `IterMut`, `Drain`, `Chars`, `Bytes` | Structs with `next` | The `for` desugaring |
-| `Ordering`, `IoError`, `ParseError` | Plain enums | Nothing |
+| `Ordering`, `IoError`, `ParseError` | Plain enums (`Ordering` in `core/cmp.hr`; errors in their std modules) | Nothing |
 
 #### 19.8.2 Free functions
 
@@ -3015,7 +3015,7 @@ implementations live in the library:
 | `cleanup(&mut self)` | Inserts the call at scope end | `Vec`, `String`, `Heap`, files |
 | `clone` | Structurally derives it for user types | Hand-written for `String`, `Vec`, `Heap` |
 | `eq`, `cmp` | Structurally derives them for user types | Hand-written for `str`, `String`, `Vec` |
-| `show(&self, out: &mut Formatter)` (new) | Calls it for `{}` | Hand-written for std types |
+| `show(&self, sink)` / `show_spec(&self, sink, spec)` | Calls it for `{}` / specifiers using the sink method protocol | Hand-written for std types |
 
 A `deref` hook and an `index` hook would also fit this pattern. They would
 make `Heap` and `Vec` indexing pure library code, but they let users write
@@ -3031,7 +3031,7 @@ lower `v[i, j, ...]` (compile-time or runtime rank), `view()`/`view_mut()`,
 | Item | Move to the library |
 |---|---|
 | Number-to-text (decimal, hex, shortest round-trip floats), padding, precision | Library `fmt` module |
-| `Formatter` and the write loop | Library |
+| Formatting helpers and the structural sink protocol (`write_str`/`write_byte`; no required concrete `Formatter` type) | Library |
 | stdin, stdout, stderr, `read_line` | Library over libc |
 | Files, paths, environment variables, arguments | Library |
 

@@ -1,9 +1,10 @@
 // harmony/driver/process.hr — freestanding subprocess support.
 //
-// The driver runs clang and the compiled program without libc. It uses the
-// Linux process syscalls directly (library/std/sys.hr): fork, pipe2, dup2,
-// execve, waitpid. The child's stderr can be redirected to a log file; the
-// parent writes the IR through a pipe, so no `.ll` temporary file is needed.
+// The driver runs clang (debug backend) and the compiled program without
+// libc. All process work goes through the portable `std::sys` facade, whose
+// runtime backend owns the platform syscalls (fork/pipe2/dup2/execve/waitpid
+// on POSIX; future backends use their native process API). This file contains
+// no platform-specific process logic.
 import "../../library/core/str.hr";
 import "../../library/core/vec.hr";
 import "../../library/std/sys.hr";
@@ -13,7 +14,7 @@ export const EXIT_STOP: i32 = 1;
 export const EXIT_USAGE: i32 = 2;
 export const EXIT_TRAP: i32 = 70;
 
-// A NULL-terminated argument vector for execve(2).
+// A NULL-terminated argument vector for exec/spawn. argv[0] is the program.
 export struct ArgList {
     items: vec::Vec<str::String>;
 }
@@ -28,9 +29,9 @@ export fn args_push(a: &mut ArgList, s: &str) {
     a.items.push(copy_s);
 }
 
-// Builds argv/envp as arrays of machine-word pointers. The C ABI's `char**`
-// is represented as `i64*`; every word is either a NUL-terminated string
-// pointer or zero.
+// Builds argv as an array of machine-word pointers. The C ABI's `char**` is
+// represented as `i64*`; every word is either a NUL-terminated string pointer
+// or zero.
 fn pointer_array(items: &vec::Vec<str::String>) -> raw mut i64 {
     let mut out: raw mut i64 = Raw::null<i64>();
     unchecked("the allocation has one extra word for the NULL terminator") {
@@ -46,74 +47,21 @@ fn pointer_array(items: &vec::Vec<str::String>) -> raw mut i64 {
     return out;
 }
 
-fn environment() -> raw mut i64 {
-    let mut envs: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut p: str::String = str::String::make();
-    p.push("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
-    envs.push(p);
-    return pointer_array(&envs);
-}
-
-// Closing 0/1/2 in a child would detach the pipe or the log we just
-// installed. Only real scratch descriptors need closing.
-fn close_scratch(fd: i32) {
-    if (fd > 2) { sys::close(fd); }
-}
-
-// Decodes the child's wait status into the shell convention.
-fn wait_status(status: i32) -> i32 {
-    let signal = status & 0x7f;
-    if (signal != 0) { return 128 + signal; }
-    return (status >> 8) & 0xff;
-}
-
-// Starts a child with `input` on stdin and returns its PID without waiting.
-// The caller may start several children before joining them; `log_path`
-// receives each child's stderr, or is inherited when empty.
+// Starts a child with `input` on stdin and returns its process id without
+// waiting. The caller may start several children before joining them;
+// `log_path` receives the child's stderr, or is inherited when empty.
 export fn spawn_input_begin(a: &ArgList, input: &str, log_path: &str) -> i32 {
     if (a.items.len() == 0) { return -1; }
-    let mut pipe_bytes: [u8; 8] = [0u8; 8];
-    if (sys::pipe2(raw(&mut pipe_bytes[0])) < 0) { return -1; }
-    let read_fd = pipe_bytes[0] as i32 | ((pipe_bytes[1] as i32) << 8);
-    let write_fd = pipe_bytes[4] as i32 | ((pipe_bytes[5] as i32) << 8);
-    let pid = sys::fork();
-    if (pid < 0) { return -1; }
-    if (pid == 0) {
-        sys::dup2(read_fd, 0);
-        close_scratch(read_fd);
-        close_scratch(write_fd);
-        if (log_path != "") {
-            let fd = sys::open(log_path, sys::O_WRONLY | sys::O_CREAT | sys::O_TRUNC, 420);
-            if (fd >= 0) {
-                sys::dup2(fd, 2);
-                // If the log happened to open as fd 0 or 2, closing it here
-                // would close the child's new stdin or stderr.
-                close_scratch(fd);
-            }
-        }
-        let argv = pointer_array(&a.items);
-        let envp = environment();
-        let path = sys::cstr(a.items.get(0).as_str());
-        sys::execve(path, argv, envp);
-        sys::exit(127);
-    }
-    close_scratch(read_fd);
-    let bytes = input.as_bytes();
-    let mut off: usize = 0;
-    while (off < input.len()) {
-        let n = sys::write(write_fd, raw(&bytes[off]), input.len() - off);
-        if (n <= 0) { break; }
-        off += n as usize;
-    }
-    close_scratch(write_fd);
-    return pid;
+    let argv = pointer_array(&a.items);
+    return sys::spawn_process(a.items.get(0).as_str(), argv, input, log_path);
 }
 
-// Waits for one child started by `spawn_input_begin`.
+// Waits for one child started by `spawn_input_begin`. The runtime returns a
+// platform-neutral shell-style status (exit code or 128+signal).
 export fn wait_for(pid: i32) -> i32 {
-    let mut status: i32 = 0;
-    sys::waitpid(pid, raw(&mut status));
-    return wait_status(status);
+    let st = sys::wait(pid);
+    if (st < 0) { return 127; }
+    return st;
 }
 
 // Runs a program with `input` on stdin. `log_path` receives stderr; an empty
@@ -129,14 +77,18 @@ export fn spawn(a: &ArgList, log_path: &str) -> i32 {
     return spawn_with_input(a, "", log_path);
 }
 
-// ---- a tiny fork/join worker pool -----------------------------------------
+// ---- a fork/join worker pool -----------------------------------------------
 //
-// Compilation workers inherit the checked program through fork's
-// copy-on-write snapshot, so no context has to be serialised. Each worker
-// writes its deterministic output chunk to its own file; the parent joins in
-// spawn order and merges the chunks in that same order. PIDs and temporary
-// paths never appear in compiler output, so the result is byte-identical to
-// the sequential path.
+// Compilation workers inherit the checked program through fork's copy-on-write
+// snapshot, so no context has to be serialised. Each worker writes its
+// deterministic output chunk to its own file; the parent joins in spawn order
+// and merges the chunks in that same order. PIDs and temporary paths never
+// appear in compiler output, so the result is byte-identical to the sequential
+// path.
+//
+// `sys::fork` is a portable hook: on a platform without fork it returns a
+// negative error, `worker_spawn` reports -1, and callers fall back to the
+// sequential path.
 
 export struct WorkerPool {
     pids: vec::Vec<i32>;
@@ -150,7 +102,8 @@ export fn workers_make() -> WorkerPool {
     };
 }
 
-// Returns 1 in the child, 0 in the parent, and -1 if fork failed.
+// Returns 1 in the child, 0 in the parent, and -1 if fork failed or is
+// unsupported on this platform.
 export fn worker_spawn(p: &mut WorkerPool, path: &str) -> i32 {
     let pid = sys::fork();
     if (pid < 0) { return -1; }
@@ -172,9 +125,7 @@ export fn worker_join(p: &WorkerPool) -> i32 {
     let mut bad: i32 = 0;
     let mut i: usize = 0;
     while (i < p.pids.len()) {
-        let mut status: i32 = 0;
-        sys::waitpid(*p.pids.get(i), raw(&mut status));
-        if (wait_status(status) != 0) { bad = 1; }
+        if (wait_for(*p.pids.get(i)) != 0) { bad = 1; }
         i += 1;
     }
     return -bad;

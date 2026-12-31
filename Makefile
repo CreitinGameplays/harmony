@@ -145,8 +145,9 @@ $(LLVMC_OBJ): library/runtime/llvmc.cpp library/runtime/llvmc_core.cpp | build
 	clang++ $(CXXFLAGS) -fPIC -c $< -o $@
 
 # Rename `_start` so the C runtime startup can initialise libc before libLLVM
-# is used. The wrapper in hostmain.c supplies the real `main`.
-$(HOSTRT_OBJ): library/runtime/rt.c | build
+# is used. The wrapper in hostmain.c supplies the real `main`. rt.c includes
+# the platform backend fragment selected by the host preprocessor.
+$(HOSTRT_OBJ): library/runtime/rt.c library/runtime/rt_linux_x86_64.c | build
 	clang -O2 -D_start=hc_unused_start -c $< -o $@
 
 $(HOSTMAIN_OBJ): library/runtime/hostmain.c | build

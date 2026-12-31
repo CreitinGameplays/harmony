@@ -823,6 +823,9 @@ and (c) treat the latest compiler release as the next seed.
 
 ### Standard library and backends
 
+The full per-module `core`/`alloc`/`std` checklist (inventory, boundaries and
+phases L0–L5) is in `roadmap/library`.
+
 - [x] **Split rule** (§19.8): the compiler keeps syntax/soundness glue and
       the documented intrinsics; formatting and diagnostic wording live in
       `library/core/fmt.hr` and `harmony/driver/explain.hr`, the allocator,

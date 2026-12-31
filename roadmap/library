@@ -1,0 +1,315 @@
+# library — standard library roadmap
+
+Legend: `[x]` done · `[/]` partial / exists but needs boundary work · `[ ]` not started.
+
+**Status: planning + first cross-platform slice implemented.** The per-module
+target tree is AGENTS.md's proposed `library/` layout, constrained by
+`docs/harmony.md` §15/§19.8, `docs/freestanding.md`, and `docs/chord.md`.
+`chord.toml`, `.hlib` packaging and unquoted `import std::…` syntax remain
+future `roadmap/chord` work; do not publish a new seed/release without explicit
+confirmation.
+
+The first cross-platform slice is in the tree: `runtime/rt.c` is a portable
+core, native Linux x86-64 syscalls/startup/signals/threads live in
+`runtime/rt_linux_x86_64.c`, `std/sys.hr` is a portable facade over the
+`lc_os_*` adapter, the driver uses portable temp paths/program lookup/path
+rules, and `llvmc_core.cpp` chooses the target/CPU from the module triple.
+Windows/macOS backends and the remaining `std` modules are still future work.
+
+## Current inventory (planning baseline)
+
+| Area | Path | Status | Notes |
+|---|---|---|---|
+| core | `core/prelude.hr` | `[/]` | `swap`/`replace` live here; `Maybe`/`Outcome` are compiler-registered templates; `trap`/`assert`/`unreachable`/`exit` are compiler builtins. |
+| core | `core/mem.hr` | `[/]` | Chunked arena used by the compiler; still calls `alloc`/`dealloc`, so it is not yet part of an allocation-free `core.hlib`. |
+| core | `core/raw.hr` | `[ ]` | Raw intrinsics (`Raw::null`, `is_null`, `plus`/`minus`, `read`/`write`, `reinterpret`, volatile variants) are compiler methods/builtins today. |
+| core | `core/num.hr` | `[ ]` | Numeric checked/wrapping/saturating methods and narrow/wrap/sat/approx are not yet library modules. |
+| core | `core/cmp.hr` | `[ ]` | `min`/`max`/`clamp`/`Ordering` helpers missing. |
+| core | `core/char.hr` | `[ ]` | Character classification/case helpers missing. |
+| core | `core/str.hr` | `[/]` | Byte helpers and `String` exist here; `String` owns a `Vec<u8>` and must move to `alloc/`. UTF-8 validation/chars/split helpers need the new split. |
+| core | `core/slice.hr` | `[ ]` | Slice helpers, iterators, `split_at_mut`, `sort_by` missing. |
+| core | `core/range.hr` | `[ ]` | `Range`/`RangeInclusive` lowering targets not yet library structs. |
+| core | `core/fmt.hr` | `[/]` | Formatting helpers, `FmtSpec`/`FmtStyle`, and `#write`/`#writeln` macros exist; `Formatter`/`show`/`show_spec` protocol still uses the `str::String` sink shape. |
+| core | `core/trap.hr` | `[/]` | Added `TrapCode`, `Location`, and the freestanding `on_trap` contract; trap/assert/unreachable builtins still lower via compiler/runtime hooks. |
+| core | `core/macros.hr` | `[ ]` | Core helper macros (`#or_else`, `#all_true`, `#debug_assert`, …) missing. |
+| core | `core/vec.hr` | `[/]` | Working `Vec<T>` used heavily by the compiler; belongs in `alloc/vec.hr` under the target split. |
+| core | `core/fmt_debug.hr` | `[/]` | Allocation-free debug segments; keep as an internal `fmt` helper or fold into `fmt.hr`. |
+| alloc | `alloc/string.hr` | `[/]` | Currently only the `#format` macro re-export; `String` itself still lives in `core/str.hr`. |
+| alloc | `alloc/alloc.hr` | `[ ]` | Allocator hook/OOM policy (`ALLOC-01` exists; freestanding `harmony_alloc`/`harmony_dealloc` bridge exists). |
+| alloc | `alloc/heap.hr` | `[ ]` | `Heap<T>` remains a compiler-recognized lang item; methods/cleanup/into_raw/from_raw need the library boundary. |
+| alloc | `alloc/vec.hr` | `[ ]` | Move `core/vec.hr` here and update compiler imports. |
+| alloc | `alloc/shared.hr` | `[ ]` | `std/shared.hr` exists; it only needs allocation and should move to `alloc/`. |
+| alloc | `alloc/nd.hr` | `[ ]` | `std/nd.hr` exists; move to `alloc/` once `vec` moves. |
+| alloc | `alloc/collections/{hashmap,deque,btree}.hr` | `[ ]` | HashMap/HashSet, ring-buffer Deque, optional ordered B-tree. |
+| runtime | `runtime/rt.c` | `[/]` | Portable runtime core (memory builtins, traps, bump allocator, output, args/env) over `lc_os_*`; no OS syscalls here. |
+| runtime | `runtime/rt_linux_x86_64.c` | `[/]` | Linux x86-64 backend: syscalls, `mmap`, signals, `clone`/futex, `_start`, and all `lc_os_*` implementations. Windows/macOS backends implement the same ABI later. |
+| runtime | `runtime/rt_freestanding.c` | `[x]` | Four memory builtins for bare-metal links; `--no-rt-mem` opts out. Uses `__SIZE_TYPE__` (size-correct on LLP64 Windows too). |
+| runtime | `runtime/hostmain.c` | `[x]` | Hosted argv/entry wrapper; isolates `environ` vs Windows `_environ`. |
+| runtime | `runtime/llvmc.cpp`, `llvmc_core.cpp` | `[/]` | Actual split differs from AGENTS' `llvmc.c` name. Target/CPU/reloc come from the module triple; Linux ELF/LLD/crt/dynamic-linker logic is isolated behind host `#if`s with explicit dispatch for other hosts. |
+| std | `std/sys.hr` | `[x]` | Portable OS facade over `lc_os_*`: handles, portable open flags, retry classification, temp dir, program lookup, host triple, process spawn/wait. No Linux syscall numbers, flags, errno values, or `/tmp` paths. |
+| std | `std/thread.hr` | `[/]` | Joined/detached threads over portable `lc_thread_*` hooks; the Linux clone/futex implementation is isolated in `rt_linux_x86_64.c`. |
+| std | `std/io.hr` | `[/]` | Stdout/stderr sinks and output macros; uses portable stream handles and retry helper. Still needs `IoError`, stdin/read_line, and a clearer stream surface. |
+| std | `std/shared.hr` | `[ ]` | Exists but should move to `alloc/shared.hr`. |
+| std | `std/nd.hr` | `[ ]` | Exists but should move to `alloc/nd.hr`. |
+| std | `std/llvm.hr` | `[/]` | Compiler/tooling LLVM-C bindings; not part of the user std surface; tooling/platform discovery must not assume one host. |
+| std | `std/sync.hr` | `[ ]` | Mutex/RwLock/Condvar/Channel/Atomics over a replaceable OS/thread backend (Linux futex is only one backend; Windows/macOS primitives are future). |
+| std | `std/fs.hr` | `[ ]` | File with `cleanup`, read/write, metadata, read_dir; portable types over OS file backends and error mapping. |
+| std | `std/path.hr` | `[ ]` | PathBuf/Path normalization, stem, extension, join; backend supplies separator/root/prefix rules (Windows drives/UNC, macOS case rules). |
+| std | `std/env.hr` | `[ ]` | `args() -> Vec<String>`, var, current_dir; portable API over OS env/unicode conventions. |
+| std | `std/process.hr` | `[ ]` | Command builder, spawn/wait/pipe; portable surface with OS process backends (POSIX vs Windows). |
+| std | `std/time.hr` | `[ ]` | Instant, Duration, sleep, monotonic/wall clocks; clocks supplied per OS. |
+| std | `std/math.hr` | `[ ]` | Safe libm/runtime math wrappers; portable semantics and documented NaN/domain behavior. |
+| std | `std/rand.hr` | `[ ]` | PRNG + OS entropy; entropy source abstracted (`getrandom` is only the Linux backend; Windows/macOS differ). |
+| std | `std/net.hr` | `[ ]` | Basic TCP/UDP sockets and `IpAddr`; portable surface over BSD sockets/Winsock backends. |
+
+## Principles / boundaries to settle before moving files
+
+1. **`core.hlib` is allocation-free and OS-free.** It may use compiler
+   intrinsics and fixed arrays, but must not call `alloc`/`dealloc`, `heap`,
+   `std::sys`, or C/libc. Today `core/vec.hr`, `core/str.hr`'s `String`, and
+   `core/mem.hr` violate that boundary because the compiler's own substrate
+   still lives in `core/`.
+2. **The compiler is a hosted program.** Its own arena, `String`, `Vec`, and
+   `fmt` use allocation; it must depend on `alloc` (or a compiler-internal
+   hosted subset), never cause `core.hlib` to acquire an allocator.
+3. **The module move is a source/import migration, not a rewrite.** Preserve
+   existing behavior and byte-deterministic IR while renaming imports, updating
+   prelude discovery in `harmony/driver/pipeline.hr`, and keeping
+   `docs/format-macros-plan.md`'s `#write`/`#writeln`/`#format` contracts
+   intact. Any library-module move that affects the compiler source needs a
+   fresh seed qualification; do not publish that seed without confirmation.
+4. **No hidden OS dependencies in `alloc`.** `alloc` may require an allocator
+   hook but still must not touch files/threads/OS; freestanding + heap uses
+   `rt_freestanding.c` and user hooks only.
+5. **Error diagnostics stay stable.** New library failures use existing
+   patterns (`Outcome`/`Maybe`, trap codes, `ALLOC-01`, `TRAP-01`) and do not
+   silently change compiler diagnostic output. Documentation should be updated
+   with each phase, not after the fact.
+6. **Tests are part of the move.** Each module gets focused acceptance and
+   error tests (including edge cases and freestanding checks) before its
+   checkbox is marked `[x]`.
+7. **No common module may assume one platform.** Linux x86-64 is the current
+   implementation target, not the library contract. Windows, macOS, and other
+   targets are planned: common modules in `core`, `alloc`, and the portable
+   part of `std` must call a small OS adapter (`std::os`/`std::sys` backend)
+   rather than raw Linux syscalls, POSIX fds/errno, futexes, `/`-only paths,
+   libc-only error codes, or `/tmp`/`/usr/bin/clang` assumptions. Platform
+   behavior belongs in isolated platform modules selected by the target; see
+   “Cross-platform constraints” below.
+
+## Cross-platform constraints (Windows/macOS planned)
+
+The first hosted backend is Linux x86-64, but the plan must avoid baking
+Linux/POSIX assumptions into the common library surface:
+
+| Concern | Current Linux-specific pieces | Plan before marking L4 done |
+|---|---|---|
+| Raw OS calls | `rt.c` is now portable; Linux x86-64 syscall assembly, `mmap`, signals, `clone`/`futex` live in `rt_linux_x86_64.c`. `std/sys.hr` exposes only the portable `lc_os_*` facade. | Keep the stable `lc_os_*` adapter ABI; add Linux/Windows/macOS backends behind it. Common library modules never call raw syscall numbers or platform flags. |
+| Files / I/O / errors | `std/sys.hr` uses portable handles/`OPEN_*` flags; backend maps to fds/`O_*` (Windows HANDLEs/CreateFile later); `io.hr` uses `sys::error_is_retry` instead of Linux `-4`. | `IoError`/`File`/`Path`/`DirEntry` APIs use portable handles/error enums; backend maps OS errors. Do not expose raw `fd` in the public surface; Windows handles and console/UTF-8 behavior are distinct. |
+| Paths | Driver temp paths now come from `sys::temp_dir()`/`sys::temp_path()`; `loader.hr` recognizes `/`, `\`, Windows drive prefixes, and UNC roots; clang lookup uses `HARMONY_CLANG`/`sys::find_program`. | `std/path.hr` owns full normalization/join/stem/extension portably; platform backend supplies separator/root/prefix rules. Tests cover Windows-style paths, UNC paths, case sensitivity, and mixed separators. |
+| Threads / sync | Linux clone/futex/stack/guard is isolated in `rt_linux_x86_64.c`; `std/thread.hr` calls portable `lc_thread_*` hooks. | `std/sync.hr` calls an OS backend (`spawn`, join/detach, mutex/condvar/atomics, TLS/stack). Futex is a Linux backend detail; Windows (WaitOnAddress/SRWLocks/ConditionVariable) and macOS must be possible without changing public signatures. |
+| Process / env / time / rand / net | `std/sys.hr` + driver process layer now use portable `lc_os_spawn/wait/fork`; env comes from captured `envp`, no hardcoded `PATH`; runtime spawn inherits the real environment. | Each module checklist includes a backend requirement: process launch/wait/pipe, environment/argv, clocks/entropy, TCP/UDP/IP types. Public types stay portable; Winsock vs BSD sockets, CRLF/UTF-8, and Windows environment handling are backend work. |
+| Math / libm | `extern "C"` libm names assumed available. | `std/math.hr` wraps a platform libm/runtime math surface; behavior for NaN/domain errors is documented identically across backends. |
+| Runtime ABI / startup | `rt.c` is portable, Linux `_start`/signals live in the backend; `llvmc_core.cpp` derives CPU/triple/reloc from the module triple; Linux ELF/LLD/crt/dynamic-linker discovery is `#if __linux__`-isolated with an explicit host dispatch. Driver uses platform temp dir and `find_program`. | Keep per-OS runtime/toolchain backends isolated; `rt_freestanding.c` uses `__SIZE_TYPE__` (not `unsigned long`, which is 32-bit on LLP64 Windows). |
+| Target/arch assumptions | Default IR triple comes from `sys::host_triple()`; LLVM-C backend uses the module triple and host CPU only when arch matches; `tests/kernel-x86_64/` stays deliberately x86-64-specific. | Keep target selection explicit (`--target=...` / chord target); common library code uses `usize`/`isize` and defined integer widths, not raw C `long`. |
+
+**Open platform mechanism question:** Harmony has no conditional-compilation
+syntax yet, and `--target`/chord toolchain selection is still nascent. Do not
+invent ad-hoc `cfg` syntax inside library code during L1/L2; first define the
+target/backend selection mechanism (likely at build/chord level, with separate
+backend modules per OS/arch), then make `std` modules depend on that adapter.
+
+## Phases and checkmarks
+
+### L0 — Planning, inventory, dependency map `[x]`
+
+- [x] Inventory current `library/core`, `alloc`, `std`, `runtime` files against
+      the AGENTS.md proposed tree.
+- [x] Record which pieces are compiler intrinsics/lang items versus ordinary
+      library code, so moves do not accidentally create magic hooks.
+- [x] Identify the main blocking move: `String`/`Vec`/arena are currently in
+      `core` but depend on allocation; the compiler uses them.
+- [x] List the missing `core`, `alloc`, `std` files and their dependencies.
+- [x] Audit every current Linux/POSIX/x86-64 assumption in the library and
+      runtime paths (`syscall` numbers, fds/errno, `clone`/futex, `mmap`,
+      `/`-only paths, `/tmp`, `/usr/bin/clang`, ELF/crt/dynamic-linker
+      discovery, C `unsigned long` vs `usize`, x86-64 kernel test boundaries)
+      and map each to an OS/arch adapter requirement. *(First slice landed:
+      portable `rt.c` + `rt_linux_x86_64.c`, `std/sys.hr` facade, driver temp/
+      clang/path generalization, target-derived CPU/triple, `__SIZE_TYPE__`.)*
+- [ ] Decide the target/backend selection mechanism for future Windows/macOS
+      support (no ad-hoc conditional-compilation syntax inside common library
+      code).
+- [ ] Decide the migration strategy for compiler-facing `String`/`Vec`/arena
+      imports (compatibility shims vs one atomic import update) and whether a
+      new seed qualification/release is needed.
+- [ ] Decide the `Formatter` sink boundary: keep `str::String`-shaped sinks as
+      a compatibility path or introduce a true `Formatter` trait/struct with a
+      sink adapter before `fmt.hr` is split.
+- [ ] Decide `Range`/`RangeInclusive` lowering: compiler lowering targets
+      versus prelude structs, and whether `Ordering` joins `cmp.hr`.
+
+### L1 — `library/core` allocation-free foundation `[ ]`
+
+Goal: `core.hlib` builds with `--freestanding` and no allocator (`ALLOC-01`
+unless `--with-alloc`), with zero OS symbols and zero allocator calls.
+
+- [ ] `core/prelude.hr`: settle prelude exports (`Maybe`, `Outcome`, `Ordering`,
+      `trap`/`assert`/`unreachable`) and compiler/runtime boundary.
+- [ ] `core/mem.hr`: split allocation-free memory/ownership helpers
+      (`drop`/`leak`/`swap`/`replace`, size/align helpers) from the compiler
+      arena; keep the arena compiler-internal or move it to a hosted module.
+- [ ] `core/raw.hr`: expose raw-pointer tools and volatile `read_volatile`/
+      `write_volatile` wrappers over the existing intrinsics (no new magic
+      attributes).
+- [ ] `core/num.hr`: checked/wrapping/saturating arithmetic helpers,
+      `MIN`/`MAX`, narrow/wrap/sat/approx conversions.
+- [ ] `core/cmp.hr`: `min`, `max`, `clamp`, `Ordering`.
+- [ ] `core/char.hr`: scalar conversion, ASCII/Unicode classification and case.
+- [ ] `core/str.hr`: split UTF-8 validation, `chars()`, `bytes()`, `find`,
+      `split`, boundary checks from owned `String`; keep allocation-free views
+      usable by `#writeln` formatting.
+- [ ] `core/slice.hr`: slice helpers, `Iter`/`IterMut`, `split_at_mut`,
+      `sort_by` over fixed arrays/slices.
+- [ ] `core/range.hr`: `Range`, `RangeInclusive` as lowering targets for
+      `a..b`/`a..=b`.
+- [ ] `core/fmt.hr`: settle `Formatter`/`show`/`show_spec` protocol; preserve
+      `#write`/`#writeln` and all `FMT-01` behavior; keep format helpers
+      allocation-free.
+- [ ] `core/trap.hr`: finish `TrapCode`/`Location`/`on_trap` boundary and
+      decide which trap/assert builtins remain compiler intrinsics versus
+      library wrappers.
+- [ ] `core/macros.hr`: core macros (`#or_else`, `#all_true`, `#debug_assert`,
+      etc.) built on the macro system.
+- [ ] Gate: focused unit tests for every core module; freestanding kernel test
+      (`tests/kernel-x86_64/run.sh`) and `tests/harmony/freestanding.sh` pass;
+      no OS/allocator references in `core`; `core` uses only defined-width
+      integers/`usize` and no target-specific or OS-specific calls; format/IR
+      determinism preserved.
+
+### L2 — `library/alloc` (allocator-backed, still OS-free) `[ ]`
+
+Goal: `alloc.hlib` requires an allocator hook, has no file/thread/OS calls,
+and works under `--freestanding --with-alloc` as well as hosted.
+
+- [ ] `alloc/alloc.hr`: typed `alloc<T>`/`dealloc`, OOM trap policy (`T-OOM`),
+      `harmony_alloc`/`harmony_dealloc` hook contract documentation + tests.
+- [ ] `alloc/heap.hr`: `Heap<T>`, cleanup, `into_raw`/`from_raw` boundary.
+- [ ] `alloc/vec.hr`: move `core/vec.hr` (`make`, `filled`, `get`, `set`,
+      `push`, `pop`, `clear`, `release`, `reserve`, growth) and update compiler
+      imports.
+- [ ] `alloc/string.hr`: move/own `String` from `core/str.hr` (`own`, `push`,
+      `push_str`, `clone`, UTF-8 invariants) and keep the `#format` macro.
+- [ ] `alloc/shared.hr`: move `std/shared.hr` (`Shared`/`Weak`, explicit
+      `release`), retarget imports/tests.
+- [ ] `alloc/nd.hr`: move `std/nd.hr` (`NdVec` over `Vec<T>`), retarget
+      compiler/tests that import it.
+- [ ] Gate: compiler/self-host rebuild still byte-identical; alloc tests +
+      freestanding `--with-alloc` test + kernel test pass; `alloc` imports no
+      OS module and uses portable allocator signatures (`usize`, `raw u8`),
+      not platform ABI types such as C `unsigned long`.
+
+### L3 — `library/alloc/collections` `[ ]`
+
+- [ ] `collections/hashmap.hr`: deterministic `HashMap<K, V>` / `HashSet<T>`
+      with hashing policy and iterator/entry behavior.
+- [ ] `collections/deque.hr`: ring-buffer `Deque<T>` with tests for wrap,
+      growth, and drain edges.
+- [ ] `collections/btree.hr` *(optional, post-v1)*: ordered map/set.
+- [ ] Gate: collection unit tests, ownership/drop reinit tests, no OS
+      dependencies, deterministic iteration where documented.
+
+### L4 — `library/std` hosted OS layer `[ ]`
+
+Goal: `std.hlib` re-exports core + alloc and adds OS services; hosted builds
+only. Unquoted `import std::…`/`.hlib` packaging stays in `roadmap/chord`.
+The first implemented backend can be Linux x86-64, but all public `std`
+surfaces must sit on the portable OS-adapter boundary; no common module may
+call Linux/POSIX APIs directly.
+
+- [/] Design and document the `std::os`/`std::sys` adapter: platform selection,
+      portable handle/error/clock/process/socket types, and where Linux,
+      Windows, and macOS backends live (likely target-selected backend modules
+     /objects, not `cfg` syntax inside shared modules). *First slice: runtime
+      `lc_os_*` ABI + `rt.c` portable core + `rt_linux_x86_64.c` backend; file/
+      process/env/path/temp/tool-lookup hooks are in place.*
+- [x] `std/sys.hr`: split Linux x86-64 syscall details into its backend and
+      expose the portable adapter surface needed by the modules below (keep
+      platform-specific code isolated here; no raw syscall numbers in common
+      modules). *(Driver process/temp/path code now consumes this facade.)*
+- [ ] `std/sync.hr`: Mutex/RwLock/Condvar/Channel/Atomics over a replaceable
+      OS/thread backend; Linux futex is one backend, with Windows/macOS
+      primitives left implementable without public API changes; add owner/lock
+      ordering and error-case tests.
+- [ ] `std/io.hr`: `IoError`, stdin/stdout/stderr, `read_line`, stream
+      operations over a portable handle/console abstraction (no public raw fd);
+      keep `#print`/`#println`/`#eprint`/`#eprintln` macros and existing golden
+      bytes unchanged.
+- [ ] `std/fs.hr`: `File` with cleanup, read/write, metadata, `read_dir`,
+      error mapping to `IoError`/`Outcome`; portable handle types and backend
+      error mapping.
+- [ ] `std/path.hr`: `PathBuf`/`Path` normalization, `stem`, `extension`,
+      `join`; platform backend supplies separator/root/prefix rules; test
+      Windows drives/UNC/mixed separators and POSIX paths without hardcoding
+      one convention in common code.
+- [ ] `std/env.hr`: `args() -> Vec<String>`, `var`, `current_dir`; reuse
+      runtime argv/env setup through the OS backend.
+- [ ] `std/process.hr`: Command builder, spawn/wait/pipe over OS process
+      backends; enough to build the future `chord` in Harmony.
+- [ ] `std/time.hr`: `Instant`, `Duration`, sleep, monotonic/wall clocks with
+      backend clock sources.
+- [ ] `std/math.hr`: safe libm/runtime math wrappers (`sqrt`, `sin`, `cos`,
+      `pow`, `floor`, etc.) with NaN/domain behavior documented identically.
+- [ ] `std/rand.hr`: PRNG + OS entropy via an abstracted entropy backend
+      (`getrandom` is only the Linux implementation; Windows/macOS sources
+      are future backends).
+- [ ] `std/net.hr`: basic `TcpListener`, `TcpStream`, `UdpSocket`, `IpAddr`
+      over BSD-sockets/Winsock backend abstraction.
+- [ ] Gate: hosted integration tests per module, error-path tests, exact
+      output checks for existing io/format macros, no OS calls outside
+      `std/sys`/backend modules, and a platform-assumption review recorded
+      before marking a module complete; documentation updated per module.
+
+### L5 — Runtime, packaging and chord hand-off `[ ]`
+
+- [ ] Decide whether `runtime/rt.c` stays monolithic or splits into
+      portable trap/memory logic plus per-OS/per-arch startup, thread, I/O and
+      allocator backends while preserving `rt.o` ABI and deterministic builds.
+- [ ] Keep `rt_freestanding.c` to the four memory builtins with size-correct
+      C types portable to LLP64 Windows (`usize`/`size_t`, not `unsigned long`);
+      keep `--no-rt-mem` and the x86-64 kernel test working.
+- [x] Make LLVM/loader/toolchain discovery target-driven rather than assuming
+      host arch, `/usr/lib/crt*`, ELF dynamic-linker paths, `/usr/bin/clang`,
+      or `/tmp`; document `llvmc.cpp`/`llvmc_core.cpp` vs AGENTS' `llvmc.c`
+      naming. *(Driver uses `sys::temp_dir`/`temp_path`, `sys::find_program`/
+      `HARMONY_CLANG`, portable `loader` path rules; LLVM-C object emission
+      derives triple/CPU/reloc from the module; Linux LLD paths are isolated.)*
+- [ ] Add at least one non-Linux planning spike/proof (Windows or macOS
+      backend skeleton) before claiming the `std` surface is cross-platform;
+      do not hardcode single-platform assumptions in `core`/`alloc`/portable
+      `std` code.
+- [ ] Prepare `core.hlib`/`alloc.hlib`/`std.hlib` boundaries for chord; keep
+      unquoted imports, `.hlib`, `chord.toml`, and `[native]` assembly/C glue
+      as future `roadmap/chord` work.
+- [ ] Gate: `docs/freestanding.md`, `docs/chord.md`, `docs/keywords.md`,
+      `todo.md` and this roadmap agree with the implemented library tree; a
+      cross-platform audit finds no hardcoded Linux/POSIX/x86-64 assumptions
+      outside explicitly named platform backends and the x86-64 kernel test.
+
+## Open questions for the next planning step
+
+1. Should `library/core/vec.hr` and `library/core/str.hr` be moved in one
+   atomic import migration, or should `core` keep temporary compatibility
+   re-exports until a qualified seed exists?
+2. Is `Formatter` a concrete struct with a sink object, or a generic
+   `write_str`/`write_byte` protocol? The current formatting macros use the
+   latter; decide before splitting `fmt.hr`.
+3. Which compiler-recognized lang items (`Heap`, `Maybe`/`Outcome`, `trap`,
+   `assert`, `unreachable`, `exit`, `drop`/`leak`, `Range`) move into ordinary
+   library code, and which must stay intrinsics for soundness/location data?
+4. What is the first implementation slice after planning: `core/raw.hr` +
+   `core/cmp.hr` + `core/char.hr`, or the `Vec`/`String` `core → alloc` move?
+5. What is the OS-adapter shape for Windows/macOS: a `std::sys` facade over
+   per-platform modules, separate `.hlib`/backend packages selected by the
+   target, or another target-configured mechanism? Decide before adding any
+   platform-specific branch to common `std` modules.

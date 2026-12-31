@@ -2,7 +2,8 @@
 import "../../library/std/sys.hr";
 
 fn main() -> i32 {
-    let path = "/tmp/harmony-sys-smoke.txt";
+    // Ask the runtime for a temp path instead of hardcoding /tmp.
+    let path = sys::temp_path("-sys-smoke-", ".txt");
     if (sys::write_file(path, "harmony") != 0) { return 1; }
     let f = sys::read_file(path);
     if (f.ok != 0) { return 2; }

@@ -2,8 +2,9 @@
 //
 // Threads are library code (docs/harmony.md §19.8.8): the compiler emits only
 // ordinary calls to the runtime hooks declared below. The OS work (clone plus
-// futex join) lives in `library/runtime/rt.c`, so no libc or pthread is
-// required and the freestanding link keeps working.
+// futex join) lives in the platform runtime backend
+// (`library/runtime/rt_linux_x86_64.c`), so no libc or pthread is required
+// and the freestanding link keeps working.
 //
 // `spawn`/`send` are deliberately not keywords (§20.4). The share-style
 // capability marker is the ordinary type `Share<T>`: to cross a thread

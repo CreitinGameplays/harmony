@@ -1,4 +1,5 @@
-// Borrowed process streams. These handles do not own or close their fds.
+// Borrowed process streams. These handles do not own or close the standard
+// streams; the OS adapter maps them to the platform's stdout/stderr.
 import "sys.hr";
 import "../core/fmt.hr";
 
@@ -26,27 +27,27 @@ export struct Stderr {}
 export fn stdout() -> Stdout { return Stdout {}; }
 export fn stderr() -> Stderr { return Stderr {}; }
 
-fn write_all(fd: i32, bytes: &[u8]) {
+fn write_all(fd: i64, bytes: &[u8]) {
     let mut off: usize = 0;
     while (off < bytes.len()) {
         let n = sys::write(fd, raw(&bytes[off]), bytes.len() - off);
-        if (n == -4) { continue; }  // Linux EINTR: retry without advancing.
+        if (sys::error_is_retry(n)) { continue; }
         if (n <= 0) { trap("could not write to process stream"); }
         off += n as usize;
     }
 }
 
-fn write_one(fd: i32, b: u8) {
+fn write_one(fd: i64, b: u8) {
     let bytes: [u8; 1] = [b];
     write_all(fd, &bytes[..]);
 }
 
 methods Stdout {
-    export fn write_str(&mut self, text: &str) { write_all(1, text.as_bytes()); }
-    export fn write_byte(&mut self, b: u8) { write_one(1, b); }
+    export fn write_str(&mut self, text: &str) { write_all(sys::FD_STDOUT, text.as_bytes()); }
+    export fn write_byte(&mut self, b: u8) { write_one(sys::FD_STDOUT, b); }
 }
 
 methods Stderr {
-    export fn write_str(&mut self, text: &str) { write_all(2, text.as_bytes()); }
-    export fn write_byte(&mut self, b: u8) { write_one(2, b); }
+    export fn write_str(&mut self, text: &str) { write_all(sys::FD_STDERR, text.as_bytes()); }
+    export fn write_byte(&mut self, b: u8) { write_one(sys::FD_STDERR, b); }
 }

@@ -7,8 +7,11 @@
 // synthetize calls to the four standard memory builtins for large aggregate
 // copies and zeroed arrays, so this object provides exactly those symbols and
 // nothing else: no libc, no OS calls, no allocator, no output.
+//
+// `__SIZE_TYPE__` is the compiler's own size type, so this stays correct on
+// LLP64 Windows (where `unsigned long` is only 32 bits) as well as LP64 hosts.
 
-typedef unsigned long usize_t;
+typedef __SIZE_TYPE__ usize_t;
 
 void *memset(void *dst, int c, usize_t n) {
     unsigned char *p = (unsigned char *) dst;

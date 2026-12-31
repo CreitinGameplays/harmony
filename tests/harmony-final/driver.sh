@@ -30,6 +30,15 @@ if [ "$got" = "$want" ]; then ok "driver --version"; else
     bad "driver --version (got '$got', want '$want')"
 fi
 
+# Portable loader path rules: backslash-separated input is canonicalized to
+# the same module path on every host (Windows-style separator accepted).
+BSRC='tests\harmony\codegen\return-constant.harmony'
+if "$HC" check "$BSRC" >/dev/null 2>&1; then
+    ok "driver accepts backslash-separated module path"
+else
+    bad "driver accepts backslash-separated module path"
+fi
+
 # explain and audit are rendered from structured data; compare exact bytes.
 if "$HB" explain CONST-01 > "$TMP/explain.hb" 2>/dev/null \
    && "$HC" explain CONST-01 > "$TMP/explain.hc" 2>/dev/null \

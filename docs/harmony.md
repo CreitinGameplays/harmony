@@ -2791,7 +2791,8 @@ current single-lane IR checks live in `tests/harmony/codegen.sh` and
 fixes the sequential function order (free functions, non-generic methods,
 then generic instances). It then forks workers over contiguous slices of
 that order; each worker inherits the checked program through copy-on-write
-and writes its IR chunk to a private `/tmp` file. The parent joins in spawn
+and writes its IR chunk to a private file in the platform temp directory
+(supplied by the runtime OS adapter). The parent joins in spawn
 order and concatenates the chunks, so PIDs, scheduling, and the worker count
 never appear in the emitted IR. For large `build`/`run` jobs each chunk is
 also made self-contained (shared preamble plus declarations of sibling
@@ -2805,9 +2806,11 @@ the default path; a self rebuild executes no child process at all.
 the previous clang text path for debugging, and `emit-llvm` always prints the
 unchanged byte-deterministic IR. Small programs take the single-process path.
 The default worker count is three per CPU in the process's affinity mask
-(`sched_getaffinity(2)`), capped at 32 workers and then capped again by
-available memory (`/proc/meminfo` `MemAvailable`, ~1 GiB reserved per worker)
-so a 4 GiB box never forks a swap storm; `--jobs=1`/`--sequential` force one
+(queried through the runtime OS adapter; the Linux backend uses
+`sched_getaffinity(2)`), capped at 32 workers and then capped again by
+available memory (queried through the same adapter; the Linux backend reads
+`/proc/meminfo` `MemAvailable`, ~1 GiB reserved per worker) so a 4 GiB box
+never forks a swap storm; `--jobs=1`/`--sequential` force one
 worker, and explicit job counts obey the same memory cap. Type checking and
 monomorphization stay sequential because
 they share one type table whose ids and first-instantiation order are visible
@@ -2819,7 +2822,12 @@ arguments have a direct C ABI mapping, so `LLVMContextRef`/`LLVMModuleRef`
 Structs cannot cross the boundary, which is why `library/runtime/llvmc.c`
 wraps the few multi-argument C API calls. That shim lives with the runtime in
 `library/runtime/`, together with the freestanding `rt.c` and the hosted
-`hostmain.c` used by the native backend.
+`hostmain.c` used by the native backend. Hosted OS access is split the same
+way: `rt.c` is a portable core over the `lc_os_*` adapter, and platform
+syscalls/startup/signals/threads live in a backend fragment
+(`library/runtime/rt_linux_x86_64.c` today; Windows/macOS backends implement
+the same ABI). `library/std/sys.hr` is a portable facade and contains no
+platform syscall numbers, open flags, or paths.
 
 ### 19.4b C backend (secondary, cross-check)
 

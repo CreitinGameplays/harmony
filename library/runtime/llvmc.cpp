@@ -1,24 +1,40 @@
 // Full LLVM shim linked into the compiler binary: the core LLVM-C bridge plus
 // an embedded LLD linker. Generated programs never spawn clang or ld.
+//
+// Platform backends are selected at compile time for the HOST toolchain:
+// Linux links ELF via LLD's ELF driver; macOS/Windows will use their own LLD
+// driver and runtime discovery. All Linux-only paths (crt objects, dynamic
+// linker, GNU libdirs, dladdr) live inside the `#if defined(__linux__)`
+// section below.
 #include "llvmc_core.cpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
-
-#include <dlfcn.h>
-#include <libgen.h>
-#include <limits.h>
-#include <unistd.h>
 
 #include <llvm/Config/llvm-config.h>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/Support/raw_ostream.h>
 #include <lld/Common/Driver.h>
 
+#if defined(__linux__) || defined(__APPLE__)
+#include <dlfcn.h>
+#include <libgen.h>
+#include <limits.h>
+#include <unistd.h>
+#endif
+#if defined(__linux__)
 LLD_HAS_DRIVER(elf)
+#elif defined(__APPLE__)
+LLD_HAS_DRIVER(macho)
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+LLD_HAS_DRIVER(coff)
+#endif
 
 static bool hc_exists(const std::string &p) {
     return std::filesystem::exists(p) && !std::filesystem::is_directory(p);
@@ -29,15 +45,31 @@ static std::string hc_first(const std::vector<std::string> &candidates) {
     return "";
 }
 
+static int hc_lld_fail(char *errbuf, int errlen, const char *msg) {
+    hc_set(msg);
+    if (errbuf && errlen > 0) {
+        std::size_t n = std::min((std::size_t) errlen - 1, std::strlen(msg));
+        if (n > 0) std::memcpy(errbuf, msg, n);
+        errbuf[n] = 0;
+    }
+    return 1;
+}
+
+#if defined(__linux__)
+// GNU multiarch directory name for the host architecture (Linux libc layout).
 static std::string hc_arch_dir() {
     char *triple = LLVMGetDefaultTargetTriple();
     std::string t(triple ? triple : "");
     LLVMDisposeMessage(triple);
     if (t.rfind("x86_64", 0) == 0) return "x86_64-linux-gnu";
     if (t.rfind("aarch64", 0) == 0) return "aarch64-linux-gnu";
+    if (t.rfind("riscv64", 0) == 0) return "riscv64-linux-gnu";
     return "";
 }
 
+// Finds a GCC runtime startup object (crtbeginS.o/crtendS.o) under the host's
+// compiler runtime directories. Linux-only because the layout is distro/GCC
+// specific; other OSes use their own CRT discovery backend.
 static std::string hc_gcc_crt_dir(const std::string &filename) {
     std::string arch = hc_arch_dir();
     std::vector<std::filesystem::path> roots = {
@@ -64,7 +96,23 @@ static std::string hc_gcc_crt_dir(const std::string &filename) {
     return found.back();
 }
 
+static std::string hc_dynamic_linker(const std::string &arch) {
+    if (arch == "aarch64-linux-gnu") {
+        return hc_first({"/lib/ld-linux-aarch64.so.1",
+                         "/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"});
+    }
+    if (arch == "riscv64-linux-gnu") {
+        return hc_first({"/lib/ld-linux-riscv64-lp64d.so.1",
+                         "/lib/riscv64-linux-gnu/ld-linux-riscv64-lp64d.so.1"});
+    }
+    return hc_first({"/lib64/ld-linux-x86-64.so.2",
+                     "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+                     "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"});
+}
+#endif
+
 static std::string hc_llvm_lib_dir() {
+#if defined(__linux__) || defined(__APPLE__)
     Dl_info info;
     if (dladdr((void *)&LLVMGetGlobalContext, &info) != 0 && info.dli_fname) {
         char buf[PATH_MAX];
@@ -74,25 +122,27 @@ static std::string hc_llvm_lib_dir() {
         if (realpath(dir.c_str(), buf)) return buf;
         return dir;
     }
+#elif defined(_WIN32)
+    HMODULE mod = GetModuleHandleA("LLVM.dll");
+    if (!mod) mod = GetModuleHandleA(nullptr);
+    if (mod) {
+        char buf[MAX_PATH];
+        DWORD n = GetModuleFileNameA(mod, buf, MAX_PATH);
+        if (n > 0) {
+            std::filesystem::path p(std::string(buf, n));
+            return p.parent_path().string();
+        }
+    }
+#endif
     return "";
 }
 
-static std::string hc_dynamic_linker(const std::string &arch) {
-    if (arch == "aarch64-linux-gnu") {
-        return hc_first({"/lib/ld-linux-aarch64.so.1",
-                         "/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"});
-    }
-    return hc_first({"/lib64/ld-linux-x86-64.so.2",
-                     "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
-                     "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"});
-}
-
-// Links objects with LLD in-process. `flags`: bit 0 includes the embedded
+#if defined(__linux__)
+// Links ELF objects with LLD in-process. `flags`: bit 0 includes the embedded
 // host runtime objects; bit 1 also includes the small LLVM-C core object
 // (needed when the program itself calls the LLVM API, i.e. a self rebuild).
-extern "C" int hc_lld_link(int nobj, const char **objs, const char *output,
+static int hc_lld_link_elf(int nobj, const char **objs, const char *output,
                            int flags, char *errbuf, int errlen) {
-    hc_error[0] = 0;
     std::vector<std::string> args;
     args.push_back("ld.lld");
     args.push_back("-flavor"); args.push_back("gnu");
@@ -100,10 +150,12 @@ extern "C" int hc_lld_link(int nobj, const char **objs, const char *output,
     args.push_back("--eh-frame-hdr");
     args.push_back("-m");
     std::string arch = hc_arch_dir();
-    args.push_back(arch == "aarch64-linux-gnu" ? "aarch64_linux" : "elf_x86_64");
+    if (arch == "aarch64-linux-gnu") args.push_back("aarch64linux");
+    else if (arch == "riscv64-linux-gnu") args.push_back("elf64lriscv");
+    else args.push_back("elf_x86_64");
     args.push_back("-pie");
     std::string ldso = hc_dynamic_linker(arch);
-    if (ldso.empty()) { hc_set("could not find the dynamic linker"); return 1; }
+    if (ldso.empty()) { return hc_lld_fail(errbuf, errlen, "could not find the dynamic linker"); }
     args.push_back("-dynamic-linker"); args.push_back(ldso);
     args.push_back("-o"); args.push_back(output);
 
@@ -113,8 +165,7 @@ extern "C" int hc_lld_link(int nobj, const char **objs, const char *output,
     std::string crtbegin = hc_gcc_crt_dir("crtbeginS.o");
     std::string crtend = hc_gcc_crt_dir("crtendS.o");
     if (crt1.empty() || crti.empty() || crtn.empty() || crtbegin.empty() || crtend.empty()) {
-        hc_set("could not find the C runtime startup objects");
-        return 1;
+        return hc_lld_fail(errbuf, errlen, "could not find the C runtime startup objects");
     }
     args.push_back(crt1);
     args.push_back(crti);
@@ -125,7 +176,7 @@ extern "C" int hc_lld_link(int nobj, const char **objs, const char *output,
     args.push_back("-L/usr/lib64");
     args.push_back("-L/lib64");
     std::string libdir = hc_llvm_lib_dir();
-    if (libdir.empty()) { hc_set("could not locate libLLVM"); return 1; }
+    if (libdir.empty()) { return hc_lld_fail(errbuf, errlen, "could not locate libLLVM"); }
     args.push_back("-L" + libdir);
     args.push_back("-rpath"); args.push_back(libdir);
 
@@ -159,11 +210,39 @@ extern "C" int hc_lld_link(int nobj, const char **objs, const char *output,
     os.flush();
     es.flush();
     if (!out.empty()) std::fwrite(out.data(), 1, out.size(), stdout);
-    if (r.retCode != 0) hc_set(errout.empty() ? "lld failed" : errout.c_str());
-    if (errbuf && errlen > 0) {
-        std::size_t n = std::min((std::size_t)errlen - 1, errout.size());
-        if (n > 0) std::memcpy(errbuf, errout.data(), n);
-        errbuf[n] = 0;
+    if (r.retCode != 0) {
+        std::string msg = errout.empty() ? "lld failed" : errout;
+        hc_set(msg.c_str());
+        if (errbuf && errlen > 0) {
+            std::size_t n = std::min((std::size_t) errlen - 1, msg.size());
+            if (n > 0) std::memcpy(errbuf, msg.data(), n);
+            errbuf[n] = 0;
+        }
     }
     return r.retCode;
+}
+#endif
+
+// Public linker entry point. The host OS selects the embedded LLD driver;
+// platforms without a compiled-in backend report a clear error so callers can
+// fall back to `--backend=clang` (which invokes the platform toolchain).
+// TODO: implement embedded Mach-O/COFF LLD link backends with host SDK/lib
+// discovery for macOS and Windows.
+extern "C" int hc_lld_link(int nobj, const char **objs, const char *output,
+                           int flags, char *errbuf, int errlen) {
+    hc_error[0] = 0;
+#if defined(__linux__)
+    return hc_lld_link_elf(nobj, objs, output, flags, errbuf, errlen);
+#elif defined(__APPLE__)
+    (void) nobj; (void) objs; (void) output; (void) flags;
+    return hc_lld_fail(errbuf, errlen,
+                       "embedded LLD Mach-O link backend is not implemented yet");
+#elif defined(_WIN32)
+    (void) nobj; (void) objs; (void) output; (void) flags;
+    return hc_lld_fail(errbuf, errlen,
+                       "embedded LLD COFF link backend is not implemented yet");
+#else
+    (void) nobj; (void) objs; (void) output; (void) flags;
+    return hc_lld_fail(errbuf, errlen, "no embedded linker backend for this host");
+#endif
 }

@@ -9,10 +9,17 @@ formatting — remain active.
 
 | Mode | Compiler flags | Linked libraries | Runtime included | Typical use |
 |---|---|---|---|---|
-| **Hosted** *(default)* | none | `core` + `alloc` + std prelude | hosted `rt.c` + `hostmain` + libc | CLI tools, servers, apps |
+| **Hosted** *(default)* | none | `core` + `alloc` + std prelude | hosted `rt.c` (portable core + platform backend) + `hostmain` + libc | CLI tools, servers, apps |
 | **Freestanding** | `--freestanding` | core prelude only | `rt_freestanding.c` (four memory builtins) | kernels, bootloaders, MCUs |
 | **Freestanding + heap** | `--freestanding --with-alloc` | core + allocation | `rt_freestanding.c` only | kernels/embedded with a custom allocator |
 | **No-core** | `--no-core` | none | none | boot stubs and writing core itself |
+
+Hosted OS access is routed through the portable `lc_os_*` runtime adapter so
+common library code never hardcodes a platform: the Linux x86-64 syscall,
+signal, thread, and entry-point implementation lives in
+`library/runtime/rt_linux_x86_64.c`. `--freestanding` links
+`library/runtime/rt_freestanding.c` (unless `--no-rt-mem`) instead of the
+hosted runtime.
 
 - `--freestanding` disables the hosted prelude: `#print`/`#println`/
   `#eprint`/`#eprintln`/`#format` are not implicitly available. Core

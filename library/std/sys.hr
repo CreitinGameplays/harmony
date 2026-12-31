@@ -1,53 +1,68 @@
-// library/std/sys.hr — the small Linux surface the compiler driver needs.
+// library/std/sys.hr — portable OS services for the compiler and std.
 //
-// The final compiler is freestanding: it links `library/runtime/rt.c`, not
-// libc. Every kernel call goes through the runtime's three-argument hook,
-// `lc_syscall3` (docs/harmony.md §19.8.4). This module contains no mutable
-// globals and keeps the raw-pointer plumbing in one auditable place.
+// This module has NO platform-specific syscall numbers, open flags, error
+// numbers, or paths. It is a thin facade over the runtime's `lc_os_*` adapter
+// (library/runtime/rt.c): the platform backend (currently Linux x86-64,
+// future Windows/macOS backends) owns every syscall, flag translation, path
+// spelling, and error convention. Common Harmony code only sees handles,
+// portable flags, and normalized string results.
+//
+// The final compiler is freestanding: it links the runtime, not libc, so all
+// OS access still goes through these hooks (docs/harmony.md §19.8.4). This
+// module contains no mutable globals and keeps the raw-pointer plumbing in
+// one auditable place.
 import "../core/str.hr";
 import "../core/vec.hr";
 
-extern "C" fn lc_syscall3(n: i64, a: i64, b: i64, c: i64) -> i64;
-extern "C" fn lc_syscall4(n: i64, a: i64, b: i64, c: i64, d: i64) -> i64;
+// ---- portable OS adapter hooks (implemented per platform backend) ---------
+extern "C" fn lc_os_read(fd: i64, buf: raw mut u8, n: i64) -> i64;
+extern "C" fn lc_os_write(fd: i64, buf: raw u8, n: i64) -> i64;
+extern "C" fn lc_os_open(path: raw u8, flags: i64, mode: i64) -> i64;
+extern "C" fn lc_os_close(fd: i64) -> i64;
+extern "C" fn lc_os_unlink(path: raw u8) -> i64;
+extern "C" fn lc_os_is_terminal(fd: i64) -> i64;
+extern "C" fn lc_os_getcwd(buf: raw mut u8, cap: i64) -> i64;
+extern "C" fn lc_os_getpid() -> i64;
+extern "C" fn lc_os_cpu_count() -> i64;
+extern "C" fn lc_os_available_memory_mb() -> i64;
+extern "C" fn lc_os_temp_dir(buf: raw mut u8, cap: i64) -> i64;
+extern "C" fn lc_os_path_separator() -> i64;
+extern "C" fn lc_os_find_program(name: raw u8, buf: raw mut u8, cap: i64) -> i64;
+extern "C" fn lc_os_getenv(name: raw u8, buf: raw mut u8, cap: i64) -> i64;
+extern "C" fn lc_os_host_triple(buf: raw mut u8, cap: i64) -> i64;
+extern "C" fn lc_os_error_is_retry(rc: i64) -> i64;
+extern "C" fn lc_os_fork() -> i64;
+extern "C" fn lc_os_spawn(path: raw u8, argv: raw mut i64, input: raw u8,
+                          input_len: i64, stderr_path: raw u8) -> i64;
+extern "C" fn lc_os_wait(pid: i64) -> i64;
+extern "C" fn lc_os_exit(code: i64);
 // The runtime captures envp at startup, so even freestanding Harmony programs
 // can check NO_COLOR without linking libc (§16.3).
 extern "C" fn lc_env_has(name: raw u8) -> i32;
 
-// Linux x86-64 syscall numbers used by the driver.
-export const SYS_READ: i64 = 0;
-export const SYS_WRITE: i64 = 1;
-export const SYS_OPEN: i64 = 2;
-export const SYS_CLOSE: i64 = 3;
-export const SYS_DUP2: i64 = 33;
-export const SYS_FORK: i64 = 57;
-export const SYS_EXECVE: i64 = 59;
-export const SYS_WAITPID: i64 = 61;
-export const SYS_UNLINK: i64 = 87;
-export const SYS_GETPID: i64 = 39;
-export const SYS_GETCWD: i64 = 79;
-export const SYS_EXIT: i64 = 60;
-export const SYS_PIPE2: i64 = 293;
-export const SYS_SYSINFO: i64 = 99;
-export const SYS_SCHED_GETAFFINITY: i64 = 204;
-export const SYS_IOCTL: i64 = 16;
-export const TCGETS: i64 = 0x5401;
+// ---- portable process handles and file flags -------------------------------
+// Handles are platform-neutral: 0/1/2 are the standard streams, and open()
+// returns an opaque non-negative handle. A backend maps them to POSIX fds,
+// Windows HANDLEs, or another native representation.
+export const FD_STDIN: i64 = 0;
+export const FD_STDOUT: i64 = 1;
+export const FD_STDERR: i64 = 2;
 
-export const FD_STDIN: i32 = 0;
-export const FD_STDOUT: i32 = 1;
-export const FD_STDERR: i32 = 2;
-export const O_RDONLY: i64 = 0;
-export const O_WRONLY: i64 = 1;
-export const O_CREAT: i64 = 64;
-export const O_TRUNC: i64 = 512;
+// Portable file-open flags (mapped by the backend to O_* / CreateFile flags).
+export const OPEN_READ: i64 = 1;
+export const OPEN_WRITE: i64 = 2;
+export const OPEN_CREATE: i64 = 4;
+export const OPEN_TRUNC: i64 = 8;
+export const OPEN_APPEND: i64 = 16;
 
-// A file read in full. `ok` is 0 on success, or a negative errno.
+// A file read in full. `ok` is 0 on success, or a negative platform error.
 copy struct File {
     ok: i32;
     data: &str;
 }
 
-// A NUL-terminated copy of a Harmony string, for the C/Linux ABI. The block
-// lives for the rest of the compilation, just like the rest of the compiler's
+// A NUL-terminated copy of a Harmony string, for the C ABI. The block lives
+// for the rest of the compilation, just like the rest of the compiler's
 // arena-backed data.
 export fn cstr(s: &str) -> raw mut u8 {
     let mut p: raw mut u8 = Raw::null<u8>();
@@ -60,6 +75,27 @@ export fn cstr(s: &str) -> raw mut u8 {
     return p;
 }
 
+// Copies a backend-filled byte buffer into an owned Harmony string.
+fn own_bytes(buf: &[u8], n: usize) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    let mut i: usize = 0;
+    while (i < n) { s.push_byte(buf[i]); i += 1; }
+    return s.as_str();
+}
+
+// Reads an environment variable into an owned string; "" when unset. The
+// backend supplies the environment (captured envp, Windows environment block).
+export fn getenv(name: &str) -> &life(static) str {
+    let mut buf: [u8; 4096] = [0u8; 4096];
+    let mut n: i64 = -1;
+    let key = cstr(name);
+    unchecked("buf is a writable 4096-byte destination") {
+        n = lc_os_getenv(key, raw(&mut buf[0]), 4096);
+    }
+    if (n < 0) { return ""; }
+    return own_bytes(&buf[..], n as usize);
+}
+
 // True when an environment variable is present (NO_COLOR checks any value).
 export fn env_has(name: &str) -> bool {
     let s = cstr(name);
@@ -69,154 +105,198 @@ export fn env_has(name: &str) -> bool {
 }
 
 // Colour is decoration, so it is enabled only for an interactive terminal and
-// is switched off by --no-color, NO_COLOR, or --ascii. A failed ioctl (a
-// redirected pipe, a non-Linux host) means "not a terminal".
-export fn is_terminal(fd: i32) -> bool {
-    let mut tio: [u8; 64] = [0u8; 64];
-    unchecked("tio is a writable 64-byte ioctl argument buffer") {
-        let rc = lc_syscall3(SYS_IOCTL, fd as i64, TCGETS,
-                             raw(&mut tio[0]) as usize as i64);
-        return rc >= 0;
+// is switched off by --no-color, NO_COLOR, or --ascii. The backend treats a
+// redirected stream or unsupported console as "not a terminal".
+export fn is_terminal(fd: i64) -> bool {
+    unchecked("fd is a stream handle or the backend reports non-terminal") {
+        return lc_os_is_terminal(fd) != 0;
     }
 }
 
-export fn read(fd: i32, buf: raw mut u8, count: usize) -> i64 {
+export fn read(fd: i64, buf: raw mut u8, count: usize) -> i64 {
     unchecked("the caller supplies a writable buffer of `count` bytes") {
-        return lc_syscall3(SYS_READ, fd as i64, buf as usize as i64, count as i64);
+        return lc_os_read(fd, buf, count as i64);
     }
 }
 
-export fn write(fd: i32, buf: raw u8, count: usize) -> i64 {
+export fn write(fd: i64, buf: raw u8, count: usize) -> i64 {
     unchecked("the caller supplies a readable buffer of `count` bytes") {
-        return lc_syscall3(SYS_WRITE, fd as i64, buf as usize as i64, count as i64);
+        return lc_os_write(fd, buf, count as i64);
     }
 }
 
-export fn open(path: &str, flags: i64, mode: i64) -> i32 {
+// True when a negative result is a transient interruption (POSIX EINTR or the
+// platform equivalent) and the caller should retry.
+export fn error_is_retry(rc: i64) -> bool {
+    unchecked("the backend compares rc against its interrupted-operation code") {
+        return lc_os_error_is_retry(rc) != 0;
+    }
+}
+
+export fn open(path: &str, flags: i64, mode: i64) -> i64 {
     let p = cstr(path);
-    unchecked("cstr returns a NUL-terminated path for open(2)") {
-        return lc_syscall3(SYS_OPEN, p as usize as i64, flags, mode) as i32;
+    unchecked("cstr returns a NUL-terminated path for the backend") {
+        return lc_os_open(p, flags, mode);
     }
 }
 
-export fn close(fd: i32) {
-    unchecked("fd is an open descriptor or close reports an error") {
-        lc_syscall3(SYS_CLOSE, fd as i64, 0, 0);
-    }
-}
-
-export fn dup2(oldfd: i32, newfd: i32) {
-    unchecked("dup2 reports any invalid descriptor") {
-        lc_syscall3(SYS_DUP2, oldfd as i64, newfd as i64, 0);
-    }
-}
-
-// pipe2 writes two little-endian 32-bit descriptors into `fds` (8 bytes).
-export fn pipe2(fds: raw mut u8) -> i64 {
-    unchecked("fds points to an 8-byte output pair") {
-        return lc_syscall3(SYS_PIPE2, fds as usize as i64, 0, 0);
-    }
-}
-
-export fn fork() -> i32 {
-    unchecked("fork returns twice, once per process") {
-        return lc_syscall3(SYS_FORK, 0, 0, 0) as i32;
-    }
-}
-
-// execve accepts the raw pointer arrays produced by the driver's argv builder.
-export fn execve(path: raw mut u8, argv: raw mut i64, envp: raw mut i64) -> i64 {
-    unchecked("the pointer arrays and every string in them are NUL-terminated") {
-        return lc_syscall3(SYS_EXECVE, path as usize as i64,
-                           argv as usize as i64, envp as usize as i64);
-    }
-}
-
-export fn waitpid(pid: i32, status: raw mut i32) -> i32 {
-    unchecked("status points to one writable 32-bit wait status") {
-        // wait4(pid, status, options, rusage): rusage must be an explicit null,
-        // not whatever happened to be in r10.
-        return lc_syscall4(SYS_WAITPID, pid as i64, status as usize as i64, 0, 0) as i32;
-    }
-}
-
-export fn getpid() -> i32 {
-    unchecked("getpid cannot fail") { return lc_syscall3(SYS_GETPID, 0, 0, 0) as i32; }
-}
-
-// The process working directory as an owned string. Paths that arrive
-// absolute (tests and tools often pass absolute source paths) are made
-// consistent with the repo-relative library paths the driver adds itself.
-export fn getcwd() -> &life(static) str {
-    let mut buf: [u8; 4096] = [0u8; 4096];
-    let mut rc: i64 = 0;
-    unchecked("buf is writable for 4096 bytes for getcwd(2)") {
-        rc = lc_syscall3(SYS_GETCWD, raw(&mut buf[0]) as usize as i64, 4096, 0);
-    }
-    let mut s: str::String = str::String::make();
-    if (rc <= 0) { return s.as_str(); }
-    let mut i: usize = 0;
-    while (i < 4095 && buf[i] != 0u8) {
-        s.push_byte(buf[i]);
-        i += 1;
-    }
-    return s.as_str();
-}
-
-// CPUs available to this process. `sysinfo.procs` reports every CPU on the
-// host, including ones outside the process's cpuset, which made the compiler
-// spawn hundreds of workers in a two-CPU container. `sched_getaffinity(2)`
-// is the honest number; the mask grows until the kernel accepts it, so there
-// is no fixed CPU ceiling. sysinfo is only a fallback if that syscall fails.
-export fn cpu_count() -> usize {
-    let mut size: usize = 128;
-    while (size <= 65536) {
-        unchecked("the mask buffer is writable for `size` bytes") {
-            let mask: raw mut u8 = alloc<u8>(size);
-            let mut i: usize = 0;
-            while (i < size) { mask.plus(i).write(0u8); i += 1; }
-            let rc = lc_syscall3(SYS_SCHED_GETAFFINITY, 0, size as i64,
-                                 mask as usize as i64);
-            if (rc >= 0) {
-                let mut n: usize = 0;
-                i = 0;
-                while (i < size) {
-                    let mut byte: u8 = mask.plus(i).read();
-                    let mut bit: usize = 0;
-                    while (bit < 8) {
-                        if ((byte & 1u8) != 0) { n += 1; }
-                        byte = byte >> 1;
-                        bit += 1;
-                    }
-                    i += 1;
-                }
-                dealloc(mask, size);
-                if (n == 0) { return 1; }
-                return n;
-            }
-            dealloc(mask, size);
-        }
-        size = size * 2;
-    }
-    let mut info: [u8; 128] = [0u8; 128];
-    unchecked("info is a writable 128-byte sysinfo buffer") {
-        lc_syscall3(SYS_SYSINFO, raw(&mut info[0]) as usize as i64, 128, 0);
-    }
-    let n: usize = info[80] as usize | ((info[81] as usize) << 8);
-    if (n == 0) { return 1; }
-    return n;
-}
-
-export fn exit(code: i32) {
-    unchecked("exit does not return") {
-        lc_syscall3(SYS_EXIT, code as i64, 0, 0);
+export fn close(fd: i64) {
+    unchecked("fd is an open handle or close reports an error") {
+        lc_os_close(fd);
     }
 }
 
 export fn unlink(path: &str) {
     let p = cstr(path);
-    unchecked("cstr returns a NUL-terminated path for unlink(2)") {
-        lc_syscall3(SYS_UNLINK, p as usize as i64, 0, 0);
+    unchecked("cstr returns a NUL-terminated path for the backend") {
+        lc_os_unlink(p);
+    }
+}
+
+export fn getpid() -> i32 {
+    unchecked("getpid cannot fail") { return lc_os_getpid() as i32; }
+}
+
+// The current working directory as an owned string.
+export fn getcwd() -> &life(static) str {
+    let mut buf: [u8; 4096] = [0u8; 4096];
+    let mut n: i64 = -1;
+    unchecked("buf is writable for 4096 bytes") {
+        n = lc_os_getcwd(raw(&mut buf[0]), 4096);
+    }
+    if (n < 0) { return ""; }
+    return own_bytes(&buf[..], n as usize);
+}
+
+// The platform's temporary directory (TMPDIR on POSIX, TEMP/TMP on Windows).
+export fn temp_dir() -> &life(static) str {
+    let mut buf: [u8; 4096] = [0u8; 4096];
+    let mut n: i64 = -1;
+    unchecked("buf is writable for 4096 bytes") {
+        n = lc_os_temp_dir(raw(&mut buf[0]), 4096);
+    }
+    if (n < 0) { return ""; }
+    return own_bytes(&buf[..], n as usize);
+}
+
+// The platform path separator as a byte ('/' on POSIX, '\\' on Windows).
+export fn path_separator() -> u8 {
+    unchecked("the backend returns a separator byte") {
+        return lc_os_path_separator() as u8;
+    }
+}
+
+// Joins a directory and a relative name with the platform separator. Kept
+// deliberately minimal; `std/path` will own full normalization semantics.
+export fn path_join(a: &str, b: &str) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    s.push(a);
+    if (a.len() > 0) {
+        let last = a.as_bytes()[a.len() - 1];
+        if (last != 47u8 && last != 92u8) { s.push_byte(path_separator()); }
+    }
+    s.push(b);
+    return s.as_str();
+}
+
+// Builds a PID-derived scratch path in the platform temp directory. Temp
+// paths never reach emitted IR or linked binaries, so they stay deterministic
+// as an observable compiler output.
+export fn temp_path(stem: &str, suffix: &str) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    let d = temp_dir();
+    s.push(d);
+    if (d.len() > 0) {
+        let last = d.as_bytes()[d.len() - 1];
+        if (last != 47u8 && last != 92u8) { s.push_byte(path_separator()); }
+    }
+    s.push("harmony-");
+    s.push_i64(getpid() as i64);
+    s.push(stem);
+    s.push(suffix);
+    return s.as_str();
+}
+
+// Finds an executable on the platform search path (PATH/PATHEXT). Returns ""
+// when not found. A name containing a separator is returned unchanged.
+export fn find_program(name: &str) -> &life(static) str {
+    let mut buf: [u8; 4096] = [0u8; 4096];
+    let mut n: i64 = -1;
+    let key = cstr(name);
+    unchecked("buf is writable for 4096 bytes") {
+        n = lc_os_find_program(key, raw(&mut buf[0]), 4096);
+    }
+    if (n < 0) { return ""; }
+    return own_bytes(&buf[..], n as usize);
+}
+
+// The host target triple, used as the default when no --target is given.
+export fn host_triple() -> &life(static) str {
+    let mut buf: [u8; 256] = [0u8; 256];
+    let mut n: i64 = -1;
+    unchecked("buf is writable for 256 bytes") {
+        n = lc_os_host_triple(raw(&mut buf[0]), 256);
+    }
+    if (n < 0) { return ""; }
+    return own_bytes(&buf[..], n as usize);
+}
+
+// CPUs available to this process, honouring affinity/cpuset constraints.
+export fn cpu_count() -> usize {
+    let mut n: i64 = 0;
+    unchecked("the backend returns a positive CPU count or an error") {
+        n = lc_os_cpu_count();
+    }
+    if (n <= 0) { return 1; }
+    return n as usize;
+}
+
+// Memory available without swapping, in MiB. Zero means unknown; callers
+// fall back to CPU-only limits.
+export fn available_memory_mb() -> usize {
+    let mut n: i64 = 0;
+    unchecked("the backend returns MiB or zero when unknown") {
+        n = lc_os_available_memory_mb();
+    }
+    if (n <= 0) { return 0; }
+    return n as usize;
+}
+
+export fn exit(code: i32) {
+    unchecked("exit does not return") {
+        lc_os_exit(code as i64);
+    }
+}
+
+// ---- portable process surface ----------------------------------------------
+
+// POSIX-style fork used by the compiler's parallel lowerer. Returns 0 in the
+// child, >0 in the parent, or <0 when the platform does not support fork
+// (callers fall back to a sequential path).
+export fn fork() -> i32 {
+    unchecked("fork returns twice on supported platforms") {
+        return lc_os_fork() as i32;
+    }
+}
+
+// Starts a child with `argv` (a NULL-terminated C pointer array) and `input`
+// on stdin. Returns a positive process id, or a negative error.
+export fn spawn_process(path: &str, argv: raw mut i64, input: &str,
+                        stderr_path: &str) -> i32 {
+    let p = cstr(path);
+    let log = cstr(stderr_path);
+    let bytes = input.as_bytes();
+    let mut inp: raw u8 = Raw::null<u8>() as raw u8;
+    if (input.len() > 0) { inp = raw(&bytes[0]); }
+    unchecked("argv is a NULL-terminated array and input stays live") {
+        return lc_os_spawn(p, argv, inp, input.len() as i64, log) as i32;
+    }
+}
+
+// Waits for a child and returns its shell-style status (0..255, or 128+signal).
+export fn wait(pid: i32) -> i32 {
+    unchecked("pid names a child started by fork or spawn_process") {
+        return lc_os_wait(pid as i64) as i32;
     }
 }
 
@@ -255,12 +335,13 @@ fn bytes_push(b: &mut ByteBuf, byte: u8) {
 // is used instead of generic `Vec<u8>`: the driver is the largest Harmony
 // program built so far and needs this path to be as simple as possible.
 export fn read_file(path: &str) -> File {
-    let fd = open(path, O_RDONLY, 0);
-    if (fd < 0) { return File { .ok = fd, .data = "" }; }
+    let fd = open(path, OPEN_READ, 0);
+    if (fd < 0) { return File { .ok = fd as i32, .data = "" }; }
     let mut bytes = ByteBuf { .ptr = Raw::null<u8>(), .len = 0, .cap = 0 };
     let mut buf: [u8; 4096] = [0u8; 4096];
     while (true) {
         let n = read(fd, raw(&mut buf[0]), buf.len());
+        if (error_is_retry(n)) { continue; }
         if (n <= 0) { break; }
         let mut i: usize = 0;
         while (i < n as usize) {
@@ -278,49 +359,15 @@ export fn read_file(path: &str) -> File {
     return File { .ok = 0, .data = out };
 }
 
-// Memory the kernel says is available without swapping, in MiB. Zero means
-// the file could not be read; callers then fall back to the CPU-only limit.
-// Forking a large compiler after it has loaded its own source can copy several
-// gigabytes of dirty arena pages, so worker counts must respect this limit.
-export fn available_memory_mb() -> usize {
-    let f = read_file("/proc/meminfo");
-    if (f.ok != 0) { return 0; }
-    let b = f.data.as_bytes();
-    let key = "MemAvailable:";
-    let mut i: usize = 0;
-    let mut at: i32 = -1;
-    while (i + key.len() <= b.len()) {
-        let mut same = true;
-        let mut j: usize = 0;
-        while (j < key.len()) {
-            if (b[i + j] != key.as_bytes()[j]) { same = false; }
-            j += 1;
-        }
-        if (same) { at = i as i32; }
-        i += 1;
-    }
-    if (at < 0) { return 0; }
-    let mut j: usize = at as usize + key.len();
-    while (j < b.len() && (b[j] == 32u8 || b[j] == 9u8)) { j += 1; }
-    let mut kb: usize = 0;
-    let mut seen = false;
-    while (j < b.len() && b[j] >= 48u8 && b[j] <= 57u8) {
-        kb = kb * 10 + (b[j] - 48u8) as usize;
-        seen = true;
-        j += 1;
-    }
-    if (!seen) { return 0; }
-    return kb / 1024;
-}
-
-// Writes a whole file, returning 0 or a negative errno.
+// Writes a whole file, returning 0 or a negative platform error.
 export fn write_file(path: &str, text: &str) -> i32 {
-    let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
-    if (fd < 0) { return fd; }
+    let fd = open(path, OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC, 420);
+    if (fd < 0) { return fd as i32; }
     let bytes = text.as_bytes();
     let mut off: usize = 0;
     while (off < text.len()) {
         let n = write(fd, raw(&bytes[off]), text.len() - off);
+        if (error_is_retry(n)) { continue; }
         if (n <= 0) {
             close(fd);
             return -1;
@@ -333,10 +380,15 @@ export fn write_file(path: &str, text: &str) -> i32 {
 
 // Removes a file only when it is empty (used for clang's quiet log).
 export fn unlink_if_empty(path: &str) {
-    let fd = open(path, O_RDONLY, 0);
+    let fd = open(path, OPEN_READ, 0);
     if (fd < 0) { return; }
     let mut byte: u8 = 0;
-    let n = read(fd, raw(&mut byte), 1);
+    let mut n: i64 = 0;
+    while (true) {
+        n = read(fd, raw(&mut byte), 1);
+        if (error_is_retry(n)) { continue; }
+        break;
+    }
     close(fd);
     if (n == 0) { unlink(path); }
 }

@@ -1,0 +1,53 @@
+// FLAGS: --freestanding --with-alloc
+// Allocation-backed `library/alloc` modules type-check and link under
+// freestanding + --with-alloc with the user allocator hooks. harmony_alloc
+// returns null, so executing would raise T-OOM; the suite checks the build
+// and the emitted lc_alloc/T-OOM bridge instead.
+import "../../../library/alloc/alloc.hr";
+import "../../../library/alloc/heap.hr";
+import "../../../library/alloc/vec.hr";
+import "../../../library/alloc/shared.hr";
+import "../../../library/alloc/nd.hr";
+
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    while (true) { }
+}
+
+export fn harmony_alloc(size: usize, align: usize) -> raw mut u8 {
+    return Raw::null<u8>() as raw mut u8;
+}
+
+export fn harmony_dealloc(ptr: raw mut u8, size: usize, align: usize) { }
+
+fn exercise() -> i32 {
+    let p = alloc::alloc_array<u8>(8usize);
+    alloc::dealloc_array<u8>(p, 8usize);
+
+    let h: Heap<i32> = heap(7);
+    let hp: raw mut i32 = heap::into_raw<i32>(h);
+    let h2: Heap<i32> = heap::from_raw<i32>(hp);
+    let v: i32 = *h2;
+    heap::cleanup<i32>(h2);
+
+    let mut items: vec::Vec<i32> = vec::Vec<i32>::make();
+    items.push(v);
+    items.push(3);
+    if (items.len() != 2usize) { return 1; }
+
+    let mut sh = shared::Shared<i32>::make(40);
+    let mut sh2 = sh.clone();
+    sh.release();
+    sh2.release();
+
+    let mut nd = nd::NdVec::from_shape(&[2, 2], 0i32);
+    nd[1, 1] = 9;
+    if (nd[1, 1] != 9) { return 2; }
+    nd.clear();
+    return 0;
+}
+
+export extern "C" fn _start() -> never {
+    let r = exercise();
+    if (r != 0) { trap("alloc hook exercise failed"); }
+    while (true) { }
+}

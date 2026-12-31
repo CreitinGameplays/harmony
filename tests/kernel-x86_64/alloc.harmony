@@ -1,0 +1,130 @@
+// Bare-metal allocation test (--freestanding --with-alloc): Vec growth, the
+// alloc module, Heap into_raw/from_raw/cleanup, Shared, and NdVec all run over
+// a bump allocator backed by identity-mapped scratch RAM at 8 MiB.
+import "../../library/alloc/alloc.hr";
+import "../../library/alloc/heap.hr";
+import "../../library/alloc/vec.hr";
+import "../../library/alloc/shared.hr";
+import "../../library/alloc/nd.hr";
+
+extern "C" fn serial_init();
+extern "C" fn serial_putc(c: u8);
+extern "C" fn cpu_halt() -> never;
+
+fn serial_print(text: &str) {
+    let b = text.as_bytes();
+    let mut i: usize = 0;
+    unchecked("COM1 was initialised and the string bytes are live") {
+        while (i < b.len()) {
+            serial_putc(b[i]);
+            i += 1;
+        }
+    }
+}
+
+const ARENA_STATE: usize = 8388608usize;      // 8 MiB: first word is the cursor
+const ARENA_DATA: usize = 8388608usize + 4096usize;
+
+export fn harmony_alloc(size: usize, align: usize) -> raw mut u8 {
+    unchecked("RAM at 8 MiB is identity-mapped scratch memory") {
+        let state: raw mut usize = ARENA_STATE as raw mut usize;
+        let mut cur: usize = state.read();
+        if (cur == 0usize) { cur = ARENA_DATA; }
+        let mut a: usize = align;
+        if (a < 8usize) { a = 8usize; }
+        let mut aligned: usize = (cur / a) * a;
+        if (aligned < cur) { aligned += a; }
+        state.write(aligned + size);
+        return aligned as raw mut u8;
+    }
+    return Raw::null<u8>();
+}
+
+export fn harmony_dealloc(ptr: raw mut u8, size: usize, align: usize) { }
+
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    serial_print("TRAP ");
+    serial_print(code.name());
+    serial_print("\n");
+    unchecked("the kernel halts after reporting a trap") {
+        cpu_halt();
+    }
+    while (true) { }
+}
+
+fn fail(what: &str) -> never {
+    serial_print("FAIL ");
+    serial_print(what);
+    serial_print("\n");
+    unchecked("the kernel halts after a failed check") {
+        cpu_halt();
+    }
+    while (true) { }
+}
+
+export extern "C" fn kernel_main() -> never {
+    unchecked("COM1 initialisation writes I/O ports") {
+        serial_init();
+    }
+    serial_print("alloc test\n");
+
+    // The scratch arena cursor must be set before the first allocation:
+    // QEMU memory contents are not a usable allocator state word.
+    unchecked("initialise the 8 MiB scratch arena cursor") {
+        let state: raw mut usize = ARENA_STATE as raw mut usize;
+        state.write(ARENA_DATA);
+    }
+
+    // Vec growth past its first allocation, with preserved elements.
+    let mut v: vec::Vec<i32> = vec::Vec<i32>::make();
+    let mut i: i32 = 0;
+    while (i < 100) { v.push(i); i += 1; }
+    let mut sum: i32 = 0;
+    let mut j: usize = 0;
+    while (j < v.len()) { sum += *v.get(j); j += 1; }
+    if (sum != 4950) { fail("vec"); }
+    serial_print("vec ok\n");
+
+    // alloc module.
+    let p = alloc::alloc_array<u8>(32usize);
+    if (p.is_null()) { fail("alloc-null"); }
+    unchecked("the 32-byte block is live") {
+        p.plus(0usize).write(0xABu8);
+        if (p.plus(0usize).read() != 0xABu8) { fail("alloc-rw"); }
+    }
+    alloc::dealloc_array<u8>(p, 32usize);
+    serial_print("alloc ok\n");
+
+    // Heap boundary wrappers.
+    let h: Heap<i32> = heap(7);
+    if (*h != 7) { fail("heap"); }
+    let hp: raw mut i32 = heap::into_raw<i32>(h);
+    let h2: Heap<i32> = heap::from_raw<i32>(hp);
+    if (*h2 != 7) { fail("heap-raw"); }
+    heap::cleanup<i32>(h2);
+    serial_print("heap ok\n");
+
+    // Shared/Weak explicit ownership.
+    let mut s = shared::Shared<i32>::make(40);
+    let mut t = s.clone();
+    if (s.strong_count() != 2usize) { fail("shared-count"); }
+    let mut w = s.downgrade();
+    s.release();
+    t.release();
+    if (!w.is_expired()) { fail("shared-expired"); }
+    w.release();
+    serial_print("shared ok\n");
+
+    // NdVec (Vec + dims Vec).
+    let mut nd = nd::NdVec::from_shape(&[2, 3], 0i32);
+    nd[1, 2] = 9;
+    if (nd[1, 2] != 9) { fail("nd"); }
+    nd.clear();
+    serial_print("nd ok\n");
+
+    serial_print("alloc ok\n");
+    unchecked("the alloc test halts the CPU") {
+        cpu_halt();
+    }
+    while (true) { }
+}

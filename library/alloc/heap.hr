@@ -1,0 +1,47 @@
+// library/alloc/heap.hr — the library boundary around `Heap<T>`.
+//
+// `Heap<T>` is a compiler lang item: `heap(x)` allocates and moves `x`, `*h`
+// and `.` auto-dereference, `Maybe<Heap<T>>` uses a null niche, and scope drop
+// glue frees the box. The compiler also recognizes the associated functions
+// `Heap::into_raw` / `Heap::from_raw`. This module is the auditable library
+// side of that boundary: documented wrappers with portable signatures, in one
+// place instead of compiler-only names spelled out in user code.
+//
+// Allocation uses the same allocator hook as `library/alloc/alloc.hr`
+// (`T-OOM` on failure); there are no OS calls or platform ABI types here.
+//
+// Ownership rules:
+//   * `into_raw(h)` consumes the box and returns its pointer; the caller now
+//     owns the allocation and must eventually give it back with `from_raw` or
+//     free it via `cleanup`.
+//   * `from_raw(p)` re-takes ownership; it requires `unchecked` directly at
+//     the compiler intrinsic, and this wrapper states the contract once.
+//   * `cleanup(h)` frees the box immediately. It releases only the box's own
+//     storage, so it is for flat payloads that need deterministic early free;
+//     for payloads with their own drop responsibility, let scope exit run the
+//     compiler's generated drop glue instead (which drops the pointee too).
+
+// Take ownership of an existing heap allocation. The caller promises `p`
+// came from `heap(x)` (or `Heap::into_raw(h)`) and is still live.
+export fn from_raw<T>(p: raw mut T) -> Heap<T> {
+    unchecked("the caller passes a live pointer from heap(x) or Heap::into_raw(h)") {
+        return Heap::from_raw(p);
+    }
+    return unreachable();
+}
+
+// Stop tracking a heap box and return its raw pointer. The caller becomes
+// responsible for the allocation; this is safe to call outside `unchecked`.
+export fn into_raw<T>(h: Heap<T>) -> raw mut T {
+    return Heap::into_raw(h);
+}
+
+// Free a box's storage immediately. The box is consumed, so it cannot be
+// dropped again. Use only for flat payloads: this does not run the compiler's
+// drop glue for the pointee (let scope exit do that when `T` owns memory).
+export fn cleanup<T>(h: Heap<T>) {
+    let p: raw mut T = Heap::into_raw(h);
+    unchecked("the box pointer came from heap(x) and is freed exactly once") {
+        dealloc<T>(p, 1usize);
+    }
+}

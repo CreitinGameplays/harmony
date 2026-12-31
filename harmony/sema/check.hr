@@ -652,15 +652,42 @@ export fn type_id(c: &Checker, name: &str) -> i32 {
 
 // True when a type still contains a generic-parameter type, directly or in
 // one of its members (`Box<T>` inside `Box<Box<T>>`).
-export fn type_has_genparam(c: &Checker, ty: i32) -> bool {
+fn type_has_genparam_seen(c: &Checker, ty: i32, seen: &mut vec::Vec<i32>) -> bool {
     if (ty <= 0 || ty >= c.types.entries.len() as i32) { return false; }
-    if (types::type_kind(&c.types, ty) == types::CTY_GENPARAM) { return true; }
+    let mut si: usize = 0;
+    while (si < seen.len()) {
+        if (*seen.get(si) == ty) { return false; }
+        si += 1;
+    }
+    seen.push(ty);
+    let k = types::type_kind(&c.types, ty);
+    if (k == types::CTY_GENPARAM) { return true; }
+    // Indirect carriers (array, Heap, refs, raw pointers, slices, views) keep
+    // their pointee in `elem`, not in the member table. Without this a
+    // placeholder `Heap<T>` looked concrete and its drop helper referenced a
+    // nonexistent `@harmony__drop__T`.
+    if (k == types::CTY_ARRAY || k == types::CTY_HEAP
+        || k == types::CTY_REF || k == types::CTY_MUTREF
+        || k == types::CTY_PTR || k == types::CTY_MUTPTR
+        || k == types::CTY_SLICE || k == types::CTY_NDVIEW) {
+        let el = types::elem(&c.types, ty);
+        if (el != 0 && el != ty && type_has_genparam_seen(c, el, seen)) {
+            return true;
+        }
+    }
     let mut i: usize = 0;
     while (i < types::member_count(&c.types, ty)) {
-        if (type_has_genparam(c, types::member_type(&c.types, ty, i as i32))) { return true; }
+        if (type_has_genparam_seen(c, types::member_type(&c.types, ty, i as i32), seen)) {
+            return true;
+        }
         i += 1;
     }
     return false;
+}
+
+export fn type_has_genparam(c: &Checker, ty: i32) -> bool {
+    let mut seen: vec::Vec<i32> = vec::Vec<i32>::make();
+    return type_has_genparam_seen(c, ty, &mut seen);
 }
 
 // Monomorphized type instances, in first-instantiation order.
@@ -1524,6 +1551,15 @@ fn subst_type(c: &mut Checker, h: i32, params: &node::Node, args: &vec::Vec<i32>
         return types::TY_INVALID;
     }
     if (n.kind == node::AST_TYPE_NAME && n.kids.len() > 0) {
+        // `Heap<T>` is compiler-recognized (no generic type template): a
+        // generic wrapper signature like `fn into_raw<T>(h: Heap<T>)` must
+        // substitute its element type when the template is instantiated.
+        if (n.sval == "Heap") {
+            let inner = subst_type(c, *n.kids.get(0), params, args);
+            if (inner == types::TY_INVALID) { return types::TY_INVALID; }
+            return types::new_type(&mut c.types, types::CTY_HEAP,
+                concat3("heap ", types::tname(&c.types, inner), ""), inner, 0);
+        }
         // `Maybe<T>` / `Box<T>` in a template: substitute each argument, then
         // instantiate the generic head with them.
         let ti = find_gen_ty(&*c, n.sval);
@@ -3127,6 +3163,17 @@ fn method_call(c: &mut Checker, at: i32, recv_h: i32, recv_ty: i32,
         && types::type_kind(&c.types, recv_ty) == types::CTY_STRREF) {
         node::set_ival(&mut c.nodes, at, 2);
         return types::new_type(&mut c.types, types::CTY_SLICE, "[u8]", types::TY_U8, 0);
+    }
+    // `.own()` on &str: the library `string::own` free function builds the
+    // owned String. The library must be in scope (import alloc/string.hr).
+    if (name == "own" && args.len() == 0
+        && types::type_kind(&c.types, recv_ty) == types::CTY_STRREF) {
+        let sym = lookup(&*c, "string::own");
+        if (sym >= 0 && sym_kind(&*c, sym) == SK_FN) {
+            node::set_ival(&mut c.nodes, at, 35);
+            node::set_b(&mut c.nodes, at, sym_decl(&*c, sym));
+            return sym_ty(&*c, sym);
+        }
     }
     // Raw pointer toolbox (§13.5).
     if (types::is_ptr(&c.types, recv_ty)) {

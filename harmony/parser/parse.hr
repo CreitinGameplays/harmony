@@ -1203,7 +1203,9 @@ export fn parse_primary(p: &mut pctx::Parser) -> i32 {
     }
 
     // heap(expr) — the heap-allocation form (§12.2), styled after sizeof.
-    if (pctx::at_kw(&*p, "heap")) {
+    // Only when the next token is `(` so a module named `heap` can still be
+    // addressed with `heap::item` (the same lookahead `raw` uses).
+    if (pctx::at_kw(&*p, "heap") && pctx::peek(&*p, 1).kind == token::TokKind::LParen) {
         pctx::advance(p);
         pctx::expect(p, token::TokKind::LParen, "add `(` after `heap`");
         let h = pctx::node_at(p, node::AST_HEAP, start);

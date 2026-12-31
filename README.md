@@ -73,7 +73,7 @@ Also install (for fuzzing tests): https://github.com/google/honggfuzz
 | `bootstrap/seed/` | Checksum and provenance for the stage-0 seed; the binary is downloaded from a release. |
 | `library/runtime/` | The freestanding runtime the compiler links in. |
 | `harmony/` | The self-hosted compiler (`*.hr`); phase plan in `roadmap/harmony`. |
-| `library/core/`, `library/alloc/`, `library/std/` | Standard library for the final language. `core` is allocation-free (`char`, `cmp`, `fmt`, `macros`, `mem`, `num`, `prelude`, `range`, `raw`, `slice`, `str`, `trap`); `alloc` owns `Vec`/`String`/diagnostics; `std` is in progress. |
+| `library/core/`, `library/alloc/`, `library/std/` | Standard library for the final language. `core` is allocation-free (`char`, `cmp`, `fmt`, `macros`, `mem`, `num`, `prelude`, `range`, `raw`, `slice`, `str`, `trap`); `alloc` owns `alloc`/`heap`/`vec`/`string`/`shared`/`nd`/diagnostics; `std` is in progress. |
 | `tests/` | Test suites and fuzzing. |
 | `benchmarks/` | Reproducible Harmony vs. Rust compile and runtime benchmark. |
 | `tests/env.sh`, `tests/env.py` | Shared harness config (`HARMONY`, `HC`, `HB`); no legacy lane remains. |

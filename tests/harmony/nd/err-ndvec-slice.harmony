@@ -1,5 +1,5 @@
 // WANT: TYPE-05
-import "../../../library/std/nd.hr";
+import "../../../library/alloc/nd.hr";
 fn main() -> i32 {
     let g: nd::NdVec<i32> = nd::NdVec::filled([2, 3], 0);
     let s = g[0..2, ..];

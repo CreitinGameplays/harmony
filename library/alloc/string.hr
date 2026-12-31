@@ -71,6 +71,12 @@ methods String {
         }
     }
 
+    // Alias matching the documented `String` surface (`push_str`). Empty text
+    // is a no-op and does not allocate.
+    export fn push_str(&mut self, s: &str) {
+        self.push(s);
+    }
+
     export fn write_str(&mut self, s: &str) {
         self.push(s);
     }
@@ -161,4 +167,12 @@ methods String {
 
 export macro format(fmt: code, args: code...) -> expr {
     return #__format_into(string::String::make(), fmt, args...);
+}
+
+// Owned copy of a borrowed string (`string::own("text")`). The library form of
+// the documented `.own()` spelling; empty text allocates nothing.
+export fn own(s: &str) -> String {
+    let mut out = String::make();
+    out.push(s);
+    return out;
 }

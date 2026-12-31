@@ -1,0 +1,103 @@
+// EXPECT: 42
+// library/alloc/alloc.hr — typed allocation boundary, zero-count handling,
+// and the allocator hook contract constants.
+import "../../library/alloc/alloc.hr";
+
+copy struct Pair { a: i32; b: i32; }
+
+fn arrays() -> i32 {
+    if (alloc::HOOK_ALIGN != 8usize) { return 1; }
+    let p = alloc::alloc_array<i32>(5usize);
+    if (p.is_null()) { return 2; }
+    unchecked("the block holds 5 i32 slots; write them in order") {
+        let mut i: usize = 0;
+        while (i < 5usize) { p.plus(i).write((i as i32) * 3); i += 1; }
+    }
+    let mut sum: i32 = 0;
+    unchecked("the block is live and holds the written values") {
+        let mut i: usize = 0;
+        while (i < 5usize) { sum += p.plus(i).read(); i += 1; }
+    }
+    if (sum != 30) { return 3; }
+    alloc::dealloc_array<i32>(p, 5usize);
+
+    // alloc_one is a one-element array.
+    let one = alloc::alloc_one<u64>();
+    if (one.is_null()) { return 4; }
+    unchecked("one u64 slot is live") {
+        one.write(18446744073709551615u64);
+        if (one.read() != 18446744073709551615u64) { return 5; }
+    }
+    alloc::dealloc_array<u64>(one, 1usize);
+
+    // Non-scalar element types work the same way.
+    let pair = alloc::alloc_array<Pair>(2usize);
+    if (pair.is_null()) { return 6; }
+    unchecked("two Pair slots are live") {
+        pair.plus(0usize).write(Pair { .a = 10, .b = 20 });
+        pair.plus(1usize).write(Pair { .a = 30, .b = 40 });
+        let a = pair.plus(1usize).read();
+        if (a.a != 30 || a.b != 40) { return 7; }
+    }
+    alloc::dealloc_array<Pair>(pair, 2usize);
+
+    // Zero-count allocation allocates nothing and is a no-op to free.
+    let z = alloc::alloc_array<u64>(0usize);
+    if (!z.is_null()) { return 8; }
+    alloc::dealloc_array<u64>(z, 0usize);
+
+    // A null pointer with a non-zero count is also ignored (nothing was
+    // allocated, so nothing is freed).
+    let n = alloc::alloc_array<u8>(0usize);
+    alloc::dealloc_array<u8>(n, 16usize);
+    if (!n.is_null()) { return 9; }
+    return 42;
+}
+
+fn bytes() -> i32 {
+    let b = alloc::alloc_bytes(3usize);
+    if (b.is_null()) { return 1; }
+    unchecked("three byte slots are live") {
+        b.plus(0usize).write(65u8);
+        b.plus(1usize).write(66u8);
+        b.plus(2usize).write(67u8);
+        if (b.plus(0usize).read() != 65u8) { return 2; }
+        if (b.plus(2usize).read() != 67u8) { return 3; }
+    }
+    alloc::dealloc_bytes(b, 3usize);
+    let empty = alloc::alloc_bytes(0usize);
+    if (!empty.is_null()) { return 4; }
+    alloc::dealloc_bytes(empty, 0usize);
+    return 42;
+}
+
+fn growth_cycles() -> i32 {
+    // Many allocate/free cycles must not corrupt anything.
+    let mut i: usize = 1;
+    while (i <= 16usize) {
+        let p = alloc::alloc_array<u32>(i);
+        if (p.is_null()) { return 1; }
+        unchecked("the block has i u32 slots") {
+            let mut j: usize = 0;
+            while (j < i) { p.plus(j).write((j as u32) + 1u32); j += 1; }
+            let mut j2: usize = 0;
+            while (j2 < i) {
+                if (p.plus(j2).read() != (j2 as u32) + 1u32) { return 2; }
+                j2 += 1;
+            }
+        }
+        alloc::dealloc_array<u32>(p, i);
+        i += 1;
+    }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = arrays();
+    if (a != 42) { return 100 + a; }
+    let b = bytes();
+    if (b != 42) { return 200 + b; }
+    let c = growth_cycles();
+    if (c != 42) { return 300 + c; }
+    return 42;
+}

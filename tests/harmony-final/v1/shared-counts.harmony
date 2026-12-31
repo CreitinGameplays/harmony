@@ -1,4 +1,4 @@
-import "../../../library/std/shared.hr";
+import "../../../library/alloc/shared.hr";
 
 fn main() -> i32 {
     let mut a = shared::Shared<i32>::make(10);

@@ -36,10 +36,10 @@ Windows/macOS backends and the remaining `std` modules are still future work.
 | alloc | `alloc/string.hr` | `[x]` | Owned `String` over `Vec<u8>` moved here; `#format` macro updated to `string::String`; all compiler/tests imports migrated atomically. |
 | alloc | `alloc/vec.hr` | `[x]` | Moved from `core/vec.hr`; all imports migrated atomically (no shim). |
 | alloc | `alloc/diagfmt.hr` | `[x]` | Hosted diagnostic data/module (`diagfmt::Diag`, renderers) moved out of core; compiler imports use `diagfmt::`. |
-| alloc | `alloc/alloc.hr` | `[ ]` | Allocator hook/OOM policy (`ALLOC-01` exists; freestanding `harmony_alloc`/`harmony_dealloc` bridge exists). |
-| alloc | `alloc/heap.hr` | `[ ]` | `Heap<T>` remains a compiler-recognized lang item; methods/cleanup/into_raw/from_raw need the library boundary. |
-| alloc | `alloc/shared.hr` | `[ ]` | `std/shared.hr` exists; it only needs allocation and should move to `alloc/`. |
-| alloc | `alloc/nd.hr` | `[ ]` | `std/nd.hr` exists; move to `alloc/` once `vec` moves. |
+| alloc | `alloc/alloc.hr` | `[x]` | Typed allocation boundary (`alloc_array`/`alloc_one`/`alloc_bytes`, matching deallocs, zero-count no-ops) and documented `harmony_alloc`/`harmony_dealloc` + `T-OOM` policy. |
+| alloc | `alloc/heap.hr` | `[x]` | `Heap<T>` stays a compiler lang item (`heap(x)`, auto-deref, drop glue); this module documents the boundary and provides generic `into_raw`/`from_raw`/`cleanup` wrappers. |
+| alloc | `alloc/shared.hr` | `[x]` | `Shared<T>`/`Weak<T>` moved from `std/` and retargeted; allocation-only, no OS. |
+| alloc | `alloc/nd.hr` | `[x]` | `NdVec<T>` moved from `std/` and retargeted; imports `vec.hr` locally. |
 | alloc | `alloc/collections/{hashmap,deque,btree}.hr` | `[ ]` | HashMap/HashSet, ring-buffer Deque, optional ordered B-tree. |
 | runtime | `runtime/rt.c` | `[/]` | Portable runtime core (memory builtins, traps, bump allocator, output, args/env) over `lc_os_*`; no OS syscalls here. |
 | runtime | `runtime/rt_linux_x86_64.c` | `[/]` | Linux x86-64 backend: syscalls, `mmap`, signals, `clone`/futex, `_start`, and all `lc_os_*` implementations. Windows/macOS backends implement the same ABI later. |
@@ -276,28 +276,36 @@ unless `--with-alloc`), with zero OS symbols and zero allocator calls.
       `usize`; format/IR determinism preserved (`driver.sh` self-host
       stage1==2==3).
 
-### L2 — `library/alloc` (allocator-backed, still OS-free) `[ ]`
+### L2 — `library/alloc` (allocator-backed, still OS-free) `[x]`
 
 Goal: `alloc.hlib` requires an allocator hook, has no file/thread/OS calls,
 and works under `--freestanding --with-alloc` as well as hosted.
 
-- [ ] `alloc/alloc.hr`: typed `alloc<T>`/`dealloc`, OOM trap policy (`T-OOM`),
-      `harmony_alloc`/`harmony_dealloc` hook contract documentation + tests.
-- [ ] `alloc/heap.hr`: `Heap<T>`, cleanup, `into_raw`/`from_raw` boundary.
+- [x] `alloc/alloc.hr`: typed `alloc_array<T>`/`alloc_one<T>`/`alloc_bytes`
+      and `dealloc_array<T>`/`dealloc_bytes`, zero-count no-ops, documented
+      OOM trap policy (`T-OOM`) and `harmony_alloc`/`harmony_dealloc` hook
+      contract; tested hosted and by emitted freestanding `lc_alloc`/T-OOM IR.
+- [x] `alloc/heap.hr`: documented `Heap<T>` lang-item boundary plus generic
+      `into_raw`/`from_raw`/`cleanup` wrappers; generic `Heap<T>` substitution
+      in the checker and placeholder drop-glue filtering fixed.
 - [x] `alloc/vec.hr`: move `core/vec.hr` (`make`, `filled`, `get`, `set`,
       `push`, `pop`, `clear`, `release`, `reserve`, growth) and update compiler
-      imports. *(Moved early as part of the L1 allocation-free core gate.)*
+      imports; allocator calls now go through `alloc.hr`. *(Moved early as part
+      of the L1 allocation-free core gate.)*
 - [x] `alloc/string.hr`: move/own `String` from `core/str.hr` (`own`, `push`,
       `push_str`, `clone`, UTF-8 invariants) and keep the `#format` macro.
-      *(Moved early with atomic `string::String` import migration.)*
-- [ ] `alloc/shared.hr`: move `std/shared.hr` (`Shared`/`Weak`, explicit
+      *(Moved early; `push_str` and `string::own` added in L2.)*
+- [x] `alloc/shared.hr`: move `std/shared.hr` (`Shared`/`Weak`, explicit
       `release`), retarget imports/tests.
-- [ ] `alloc/nd.hr`: move `std/nd.hr` (`NdVec` over `Vec<T>`), retarget
+- [x] `alloc/nd.hr`: move `std/nd.hr` (`NdVec` over `Vec<T>`), retarget
       compiler/tests that import it.
-- [ ] Gate: compiler/self-host rebuild still byte-identical; alloc tests +
+- [x] Gate: compiler/self-host rebuild still byte-identical; alloc tests +
       freestanding `--with-alloc` test + kernel test pass; `alloc` imports no
       OS module and uses portable allocator signatures (`usize`, `raw u8`),
-      not platform ABI types such as C `unsigned long`.
+      not platform ABI types such as C `unsigned long`. *(Covered by
+      `alloc-alloc`, `alloc-heap`, `alloc-string`, `alloc-hooks` freestanding
+      check + IR T-OOM check, and the QEMU kernel `alloc` run over a bare-metal
+      bump allocator.)*
 
 ### L3 — `library/alloc/collections` `[ ]`
 

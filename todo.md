@@ -1012,7 +1012,7 @@ phases L0–L5) is in `roadmap/library`.
   - V1 batch 1 (final compiler only): structured `unchecked(tag, "reason")`
     forms with tagged audit output, guarded `switch` arms that see pattern
     bindings, require a `bool`, and branch to the next arm when false, and
-    `Shared<T>`/`Weak<T>` in `library/std/shared.hr` with explicit `release`
+    `Shared<T>`/`Weak<T>` in `library/alloc/shared.hr` with explicit `release`
     and `Maybe`-returning `upgrade`.
   - V1 threads (final compiler only): `library/std/thread.hr` provides joined
     and detached threads over `clone(2)`/futex hooks in
@@ -1071,7 +1071,7 @@ phases L0–L5) is in `roadmap/library`.
     `&[T; _, ...]` views with `{ptr, dims, strides}`, per-axis indexing and
     bounds traps, slicing/strided sub-views, `rank`/`dim`/`shape`/`len`/
     `view`/`view_mut`/`as_flat`, row-major iteration, and the library
-    `NdVec<T>` over one flat `Vec<T>` (`library/std/nd.hr`).
+    `NdVec<T>` over one flat `Vec<T>` (`library/alloc/nd.hr`).
     `tests/harmony/nd.sh` is wired into `make test`.
   - Editor grammar (Zed / tree-sitter): syntax highlight now covers all v1
     forms — including the `fn(Params) -> Ret` type and `abilities` blocks —

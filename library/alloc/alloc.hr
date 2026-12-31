@@ -1,0 +1,65 @@
+// library/alloc/alloc.hr — typed allocation boundary over the allocator hook.
+//
+// `library/alloc` is allocation-backed but still OS-free: no files, threads,
+// clocks, or platform calls. The only dependency is the allocator hook.
+//
+// Compiler intrinsics kept: `alloc<T>(count)` and `dealloc<T>(ptr, count)`.
+// Everything here is ordinary allocation-backed library code that gives them
+// portable signatures (`usize`, `raw mut T`) and keeps the OOM policy in one
+// documented place.
+//
+// Allocator hook contract (freestanding `--with-alloc`, see
+// docs/freestanding.md):
+//
+//   export fn harmony_alloc(size: usize, align: usize) -> raw mut u8
+//   export fn harmony_dealloc(ptr: raw mut u8, size: usize, align: usize)
+//
+// `size` is the byte count and `align` the required alignment (the compiler's
+// freestanding `lc_alloc` passes `HOOK_ALIGN` = 8 today; the hosted runtime
+// aligns to 16). Returning null from `harmony_alloc` is out of memory:
+// `lc_alloc` raises `TrapCode::Oom` (`T-OOM`), so `alloc<T>` never returns
+// null and callers need no null check. Hosted builds satisfy the same contract
+// with the runtime's bump allocator, so the same module works in both modes.
+//
+// Every `alloc_*` result must be paired with exactly one `dealloc_*` of the
+// same count (a zero count is a no-op and allocates nothing).
+
+// The alignment the freestanding allocator hook receives from the compiler.
+export const HOOK_ALIGN: usize = 8;
+
+// Allocate `count` contiguous elements of `T`, uninitialized. Returns a null
+// pointer when `count == 0` (no allocation is made), otherwise a live block
+// whose slots must be initialized by the caller. On OOM the runtime traps
+// `T-OOM`; this never returns null for a non-zero request.
+export fn alloc_array<T>(count: usize) -> raw mut T {
+    if (count == 0usize) { return Raw::null<T>(); }
+    unchecked("the returned block holds `count` uninitialized Ts; caller initializes them") {
+        return alloc<T>(count);
+    }
+    return Raw::null<T>();
+}
+
+// One element of `T`, uninitialized.
+export fn alloc_one<T>() -> raw mut T {
+    return alloc_array<T>(1usize);
+}
+
+// Release a block from `alloc_array<T>(count)` (or `alloc_bytes(count)`).
+// A zero count or null pointer is a no-op, matching the empty allocation.
+export fn dealloc_array<T>(ptr: raw mut T, count: usize) {
+    if (count == 0usize) { return; }
+    if (ptr.is_null()) { return; }
+    unchecked("ptr came from alloc_array<T>(count) and is freed exactly once") {
+        dealloc<T>(ptr, count);
+    }
+}
+
+// Byte-oriented convenience wrappers. The alignment is the compiler's default
+// block alignment (see `HOOK_ALIGN`); there is no per-call alignment request.
+export fn alloc_bytes(count: usize) -> raw mut u8 {
+    return alloc_array<u8>(count);
+}
+
+export fn dealloc_bytes(ptr: raw mut u8, count: usize) {
+    dealloc_array<u8>(ptr, count);
+}

@@ -59,3 +59,26 @@ else
     sed 's/^/     /' "$TMP/trap.err" | head -20
     exit 1
 fi
+
+# --with-alloc allocation path: Vec, alloc module, Heap, Shared, and NdVec all
+# allocate over a bare-metal bump allocator and print their check lines.
+"$HARMONY" build --freestanding --with-alloc --target=x86_64-none --entry=_start \
+    --linker-script="$DIR/kernel.ld" --link-obj="$TMP/support.o" \
+    "$DIR/alloc.harmony" -o "$TMP/alloc.elf"
+objcopy -O elf32-i386 "$TMP/alloc.elf" "$TMP/alloc32.elf"
+set +e
+timeout 5s qemu-system-x86_64 -kernel "$TMP/alloc32.elf" -display none \
+    -serial "file:$TMP/alloc.log" -monitor none -no-reboot >/dev/null 2>"$TMP/alloc.err"
+alloc_serial="$(cat "$TMP/alloc.log" 2>/dev/null || true)"
+set -e
+if printf '%s' "$alloc_serial" | grep -q '^alloc ok$' \
+   && printf '%s' "$alloc_serial" | grep -q '^vec ok$' \
+   && printf '%s' "$alloc_serial" | grep -q '^heap ok$' \
+   && printf '%s' "$alloc_serial" | grep -q '^shared ok$' \
+   && printf '%s' "$alloc_serial" | grep -q '^nd ok$'; then
+    printf 'ok   x86-64 kernel with-alloc path: %s\n' "$(printf '%s' "$alloc_serial" | tr '\n' ' ')"
+else
+    printf 'FAIL x86-64 kernel with-alloc output: %s\n' "$(printf '%s' "$alloc_serial" | tr '\n' ' ')"
+    sed 's/^/     /' "$TMP/alloc.err" | head -20
+    exit 1
+fi

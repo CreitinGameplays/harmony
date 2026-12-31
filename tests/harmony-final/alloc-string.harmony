@@ -1,0 +1,67 @@
+// EXPECT: 42
+// library/alloc/string.hr — push_str, own, clone, and UTF-8 invariants.
+import "../../library/alloc/string.hr";
+
+fn appending() -> i32 {
+    let mut s = string::String::make();
+    if (!s.is_empty()) { return 1; }
+    s.push_str("");
+    if (s.len() != 0usize) { return 2; }
+    s.push_str("hello");
+    s.push_str(", ");
+    s.push_str("world");
+    if (s.as_str() != "hello, world") { return 3; }
+    if (s.len() != 12usize) { return 4; }
+    s.clear();
+    s.push_str("héllo 中 😀");
+    if (s.len() != 15usize) { return 5; }
+    if (s.as_str() != "héllo 中 😀") { return 6; }
+    return 42;
+}
+
+fn owning() -> i32 {
+    let a = string::own("");
+    if (!a.is_empty()) { return 1; }
+    // The documented method spelling lowers to the same library function.
+    let lit = "literal".own();
+    if (lit.as_str() != "literal") { return 7; }
+    let owned_var: &str = "from var";
+    let v = owned_var.own();
+    if (v.as_str() != "from var") { return 8; }
+    let b = string::own("copied");
+    if (b.as_str() != "copied") { return 2; }
+    let c = b.clone();
+    if (c.as_str() != "copied") { return 3; }
+    if (c.len() != 6usize) { return 4; }
+    // The clone owns a separate buffer: mutating it leaves the original.
+    let mut d = c.clone();
+    d.push_str("!");
+    if (d.as_str() != "copied!") { return 5; }
+    if (c.as_str() != "copied") { return 6; }
+    return 42;
+}
+
+fn bytes_and_unicode() -> i32 {
+    let mut s = string::own("ab");
+    s.push_byte(0xC3u8);
+    s.push_byte(0xA9u8);   // "abé"
+    if (s.as_str() != "abé") { return 1; }
+    if (s.len() != 4usize) { return 2; }
+    let mut t = string::String::make();
+    t.push_str(s.as_str());
+    if (t.as_str() != s.as_str()) { return 3; }
+    // insert still works after push_str.
+    t.insert(0usize, ">");
+    if (t.as_str() != ">abé") { return 4; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = appending();
+    if (a != 42) { return 100 + a; }
+    let b = owning();
+    if (b != 42) { return 200 + b; }
+    let c = bytes_and_unicode();
+    if (c != 42) { return 300 + c; }
+    return 42;
+}

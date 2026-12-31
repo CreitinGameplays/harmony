@@ -1,4 +1,4 @@
-import "../../../library/std/shared.hr";
+import "../../../library/alloc/shared.hr";
 
 // v1 Shared<T>: one control block, two strong owners, one weak handle.
 // `upgrade` succeeds while strong > 0 and returns Empty after the last

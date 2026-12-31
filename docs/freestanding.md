@@ -96,7 +96,10 @@ export fn harmony_dealloc(ptr: raw mut u8, size: usize, align: usize) { ... }
 
 The compiler lowers `lc_alloc`/`lc_dealloc` to these hooks; a null allocation
 raises `TrapCode::Oom` through `on_trap`. `Vec`, `String`, `Heap`, `Shared`,
-`NdVec`, and `#format` work under this mode.
+`NdVec`, and `#format` work under this mode. `library/alloc/alloc.hr` exposes
+the typed `alloc_array<T>`/`alloc_one<T>`/`alloc_bytes` and matching
+deallocator wrappers; a zero count allocates nothing and is a no-op to free.
+The compiler requests alignment 8 from the hook (`alloc::HOOK_ALIGN`).
 
 ## Raw MMIO: volatile intrinsics
 

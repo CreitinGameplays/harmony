@@ -1994,6 +1994,17 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
         e.expr_ty = retty;
         return pair;
     }
+    // `.own()` on &str lowers to the library `string::own` function; the
+    // checker stored its declaration handle in `b`.
+    if (marker == 35) {
+        let fn_h = n.b;
+        let symbol = context::fn_symbol(e, fn_h);
+        let arg = expr(e, callee.a);
+        let mut buf: string::String = string::String::make();
+        buf.push("ptr ");
+        buf.push(arg);
+        return emit_call(e, symbol, buf.as_str(), retty);
+    }
     // Built-in N-D dimension methods (markers 21..28, set by the checker).
     if (marker >= 21 && marker <= 28) {
         let info = nd_info(e, callee.a);

@@ -24,9 +24,19 @@ _start:
     // Load our GDT (0x08: 64-bit code, 0x10: flat data).
     lgdt gdt64_ptr
 
+    // Enable SSE: clang may emit xmm instructions (xorps/movaps) for
+    // aggregate zeroing/copies even in freestanding code. CR0.EM=0, MP=1,
+    // CR4.OSFXSR=1, OSXMMEXCPT=1.
+    mov %cr0, %eax
+    and $0xFFFFFFFB, %eax
+    or $0x2, %eax
+    mov %eax, %cr0
+
     // CR4.PAE = 1
     mov %cr4, %eax
     or $0x20, %eax
+    // CR4.OSFXSR | CR4.OSXMMEXCPT
+    or $0x600, %eax
     mov %eax, %cr4
 
     // EFER.LME = 1 (MSR 0xC0000080, bit 8)

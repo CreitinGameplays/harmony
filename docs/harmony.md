@@ -1545,7 +1545,7 @@ on floats is `FMT-01`.
 
 | Method | Meaning |
 |---|---|
-| `"lit".own() -> String` | Owned copy of a borrowed string (also `&[T]` → `Vec<T>`). |
+| `"lit".own() -> String` | Owned copy of a borrowed string (lowers to `string::own` in `library/alloc/string.hr`). |
 | `String::make() -> String` | Empty string. |
 | `s.len() -> usize` | Length in **bytes**. |
 | `s.push(c: char)`, `s.push_str(t: &str)` | Append (needs `&mut`). |
@@ -1645,7 +1645,7 @@ The same bracket syntax scales from 1-D to any rank; nothing is nested inside-ou
 
 **Iteration.** `for (x : &grid)` walks every leaf row-major as `&T` (a by-value array yields `T`); `for (row : grid.axis(0))` yields outer slices; nested `for (i : 0..grid.dim(0))` works too.
 
-**`nd::NdVec<T>`** (`library/std/nd.hr`) is the growable, runtime-rank form: `NdVec::filled(shape, value)`, `NdVec::from_shape(shape, value)`, `push_outer(block_slice)`, `reshape(shape) -> bool`, `clear`, `clone`, plus indexing `v[i, j, ...]` and the slice-of-indices form `v[&[i, j, ...]]` (rank checked at runtime). Its single flat buffer keeps cache locality and one deallocation; `reshape` is a metadata change and rejects a mismatched element count (`false`). Compile-time-ranked tensors can use fixed arrays or `[T; _, ...]` views directly.
+**`nd::NdVec<T>`** (`library/alloc/nd.hr`) is the growable, runtime-rank form: `NdVec::filled(shape, value)`, `NdVec::from_shape(shape, value)`, `push_outer(block_slice)`, `reshape(shape) -> bool`, `clear`, `clone`, plus indexing `v[i, j, ...]` and the slice-of-indices form `v[&[i, j, ...]]` (rank checked at runtime). Its single flat buffer keeps cache locality and one deallocation; `reshape` is a metadata change and rejects a mismatched element count (`false`). Compile-time-ranked tensors can use fixed arrays or `[T; _, ...]` views directly.
 
 **Copy, move, drop, borrowing.** `[T; d0, d1, ...]` is `copy` iff `T` is; non-`copy` leaves move and drop in reverse linear order. Slicing a fixed array yields a view borrowing the whole array; a `&mut` view is exclusive and only a mutable binding/view can be written. Runtime-shaped heap allocation and shape arithmetic are checked (no integer-wrap under-allocation): overflow traps `T-OVERFLOW`.
 
@@ -2972,7 +2972,7 @@ any — the compiler must keep.
 | `Maybe`, `Outcome` | Already ordinary prelude enums | Niche optimization in the C backend |
 | `Vec<T>` | The whole implementation, using `unchecked` (`MiniVec` in §17.8 is the template) | Nothing |
 | `String` | A wrapper over `Vec<u8>` that guarantees valid UTF-8 | Nothing |
-| `Heap<T>` | A struct holding `raw mut T`, with `cleanup`, `into_raw`, `from_raw` | The `heap(x)` intrinsic and the `*h` / auto-deref rule |
+| `Heap<T>` | A compiler lang item (`heap(x)`, auto-deref, drop glue); `library/alloc/heap.hr` is the library boundary and provides generic `into_raw`/`from_raw`/`cleanup` wrappers | The `heap(x)` intrinsic, `Heap::into_raw`/`from_raw` lowering, and the `*h` / auto-deref rule |
 | `Range`, `RangeInclusive` | Structs in `core/range.hr` with `start`/`end` and `next` | Range syntax in `for`/indexing/ND views/patterns is lowered directly in v1; constructing range values from syntax is future work |
 | `Iter`, `IterMut`, `Drain`, `Chars`, `Bytes` | Structs with `next` | The `for` desugaring |
 | `Ordering`, `IoError`, `ParseError` | Plain enums (`Ordering` in `core/cmp.hr`; errors in their std modules) | Nothing |
@@ -3003,8 +3003,8 @@ any — the compiler must keep.
 
 | Item | Move to the library |
 |---|---|
-| `alloc` and `dealloc` | A std module over libc `malloc`/`free`. `heap(x)` calls whatever allocator std exposes, so embedded targets can swap it. |
-| Out-of-memory policy | Library decides (trap by default). |
+| `alloc` and `dealloc` | `library/alloc/alloc.hr` wraps the intrinsics in typed `alloc_array`/`alloc_one`/`alloc_bytes` and matching deallocators; the allocator hook contract (`harmony_alloc`/`harmony_dealloc`) is documented there and in `docs/freestanding.md`. |
+| Out-of-memory policy | `T-OOM`: the runtime `lc_alloc` null check raises `TrapCode::Oom`, so typed allocations never return null. |
 | Trap message format, exit status 70, stdout flush | Library. The compiler only emits "call the trap hook with this location." |
 | Stack-overflow guard handler (`T-STACK`) | A std runtime module that installs the handler at startup. |
 | Program entry: argv, calling `main`, turning its return value into an exit code | A std runtime module. |
@@ -3028,7 +3028,7 @@ A `deref` hook and an `index` hook would also fit this pattern. They would
 make `Heap` and `Vec` indexing pure library code, but they let users write
 their own smart pointers, so in v0 they would be **std-only**. The N-D
 indexing hook is implemented in that spirit: `nd::NdVec<T>` is a library
-struct in `library/std/nd.hr`, while the compiler recognizes its name to
+struct in `library/alloc/nd.hr`, while the compiler recognizes its name to
 lower `v[i, j, ...]` (compile-time or runtime rank), `view()`/`view_mut()`,
 `dim`, `rank`, `shape`, `len`, `as_flat`, and axis iteration over its flat
 `vec::Vec<T>` buffer.
@@ -3143,7 +3143,7 @@ These were open in the v0.3 draft; they are now decided, to be implemented in v1
 
 1. **Structured reason strings: yes.** `unchecked` reasons may carry a tag from a small vocabulary plus free text, e.g. `unchecked(index_checked, "i < len on line 5")`, so `lc audit` can group sites by kind of promise. The plain-string form stays valid. *Implemented in the final compiler (v1 batch 1).*
 2. **`switch` guards: yes.** `case Has(x) if (x > 3):` is accepted; a guarded case still counts for exhaustiveness only when its pattern alone is irrefutable for that variant, and guards never suppress the `default`-required rule on open domains. *Implemented in the final compiler (v1 batch 1).* A guarded `A(x)` covers variant `A`; a guarded `A(5)` does not, and scalar switches still need `default`.
-3. **Shared ownership: yes.** v1 adds `Shared<T>` — non-atomic, single-threaded, with `weak` handles — deliberately boring and visibly costly. *Implemented in the final compiler: `library/std/shared.hr` provides `Shared<T>::make`, `clone`, `get`, `downgrade`, explicit `release`, and `Weak<T>::upgrade -> Maybe<Shared<T>>`. `Shared<T>` owns only a raw control pointer, so the generated drop glue deliberately does not release it; owners call `release` explicitly. The last strong owner destroys the value and the last weak owner frees the control block.*
+3. **Shared ownership: yes.** v1 adds `Shared<T>` — non-atomic, single-threaded, with `weak` handles — deliberately boring and visibly costly. *Implemented in the final compiler: `library/alloc/shared.hr` provides `Shared<T>::make`, `clone`, `get`, `downgrade`, explicit `release`, and `Weak<T>::upgrade -> Maybe<Shared<T>>`. `Shared<T>` owns only a raw control pointer, so the generated drop glue deliberately does not release it; owners call `release` explicitly. The last strong owner destroys the value and the last weak owner frees the control block.*
 4. **Concurrency: yes, including detached threads.** Threads come with share-style capability markers (ordinary words, not reserved keywords) and **support detached threads** (a thread not tied to a structured scope), not just structured scopes. *Implemented in the final compiler: `library/std/thread.hr` provides `thread::spawn`, `Thread::join`, and `Thread::detach` over `clone(2)`/futex hooks in the runtime. `Share<T>::as_raw()` mints an opaque `ThreadArg`, the capability marker `spawn` requires; `fnptr(f)` supplies the entry address. A thread entry is `fn(raw u8) -> i64`; its result is published by `join`. A detached thread's stack is reclaimed at process exit (it cannot unmap the page it is running on).* No libc or pthread is used, so the freestanding link still works.
 5. **Early exit on failure: yes, as an `else` clause on a simple statement.** The original `let x = try parse(s);` spelling was redesigned: there is **no `try` keyword**. Instead `let x = parse(s) else ... ;`, `x = parse(s) else ... ;` and `parse(s) else ... ;` all work. The scrutinee must be a `Maybe` or `Outcome` (other enums keep using `switch`). The success payload binds the target (or is discarded for an expression statement); the failure payload is moved into the optional `(e)` binding, visible only inside the clause block. `else return;` forwards `Bad(e)`/`Empty` and is only legal when the enclosing function returns the same shape with an identical error type. Other exits (`break`, `continue`, `trap(...)`, `exit(...)`) are written out, and every path must exit (FLOW-01). Implemented in the final compiler only; harmony-base stays v0.
 6. **Named fields in enum payloads and struct patterns in `switch`: yes.** Both are accepted; struct patterns also soften the "no partial moves" limitation. *Implemented in the final compiler: variants may declare `Variant { field: Type, ... }`; those variants can be constructed with `Enum::Variant { .field = value, ... }` (positional construction still works) and matched with `case Variant { field: pattern, ... }:`. Struct values can be matched the same way with `case Point { x: 0, y: y }:`. Field lists may be partial, literal fields are tested, bound fields become arm bindings, and qualified names and guards work as usual. Unknown field names report `TYPE-02`; a struct pattern on another kind of subject reports `TYPE-01`.*

@@ -1,0 +1,35 @@
+// EXPECT: 42
+// library/alloc/heap.hr — generic into_raw/from_raw/cleanup boundary.
+import "../../library/alloc/heap.hr";
+
+copy struct Pair { a: i32; b: i32; }
+
+fn round_trip() -> i32 {
+    let h: Heap<i32> = heap(41);
+    let p: raw mut i32 = heap::into_raw<i32>(h);
+    let h2: Heap<i32> = heap::from_raw<i32>(p);
+    let v: i32 = *h2;
+    if (v != 41) { return 1; }
+
+    // The same wrappers work for a non-scalar payload.
+    let hp: Heap<Pair> = heap(Pair { .a = 7, .b = 9 });
+    let pp: raw mut Pair = heap::into_raw<Pair>(hp);
+    let hp2: Heap<Pair> = heap::from_raw<Pair>(pp);
+    if ((*hp2).a != 7 || (*hp2).b != 9) { return 2; }
+
+    // Explicit early cleanup frees a flat box without double-dropping it.
+    let h3: Heap<i32> = heap(5);
+    if (*h3 != 5) { return 3; }
+    heap::cleanup<i32>(h3);
+
+    // An empty-ish cleanup of a heap array element works too.
+    let h4: Heap<u64> = heap(123u64);
+    heap::cleanup<u64>(h4);
+    return 42;
+}
+
+fn main() -> i32 {
+    let r = round_trip();
+    if (r != 42) { return 100 + r; }
+    return 42;
+}

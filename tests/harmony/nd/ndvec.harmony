@@ -9,7 +9,7 @@
 // EXPECT-OUT: push true 3 36
 // EXPECT-OUT: clone 3 7
 // EXPECT-OUT: axis 3 4
-import "../../../library/std/nd.hr";
+import "../../../library/alloc/nd.hr";
 
 fn main() -> i32 {
     let mut t = nd::NdVec::from_shape(&[2, 3, 4, 5, 6], 0i32);

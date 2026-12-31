@@ -1,4 +1,4 @@
-// library/std/shared.hr — v1 Shared<T> and Weak<T>.
+// library/alloc/shared.hr — v1 Shared<T> and Weak<T>.
 //
 // Non-atomic, single-threaded shared ownership. The reference counts live in
 // a separate control block:

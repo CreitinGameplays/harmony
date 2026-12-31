@@ -49,6 +49,7 @@ positive "$CASES/core-all.harmony"
 negative "$CASES/missing_on_trap.harmony"
 negative "$CASES/heap_no_alloc.harmony"
 positive "$CASES/with_alloc.harmony"
+positive "$CASES/alloc-hooks.harmony"
 positive "$CASES/volatile.harmony"
 negative "$CASES/no_core.harmony"
 
@@ -58,6 +59,17 @@ if grep -q 'store volatile i8' "$TMP/vol.ll" && grep -q 'load volatile i8' "$TMP
     ok "volatile intrinsics emit LLVM volatile load/store"
 else
     bad "volatile intrinsics emit LLVM volatile load/store"
+fi
+
+# --with-alloc wires lc_alloc to the user hook and traps T-OOM on null.
+"$HB" emit-llvm --freestanding --with-alloc "$CASES/alloc-hooks.harmony" >"$TMP/alloc.ll" 2>/dev/null
+if grep -q 'call ptr @harmony__harmony_alloc(i64 %n, i64 8)' "$TMP/alloc.ll" \
+   && grep -q 'call void @lc_trap(i64 6' "$TMP/alloc.ll" \
+   && grep -q 'define void @lc_dealloc' "$TMP/alloc.ll"; then
+    ok "with-alloc lc_alloc calls harmony_alloc and traps T-OOM on null"
+else
+    bad "with-alloc lc_alloc calls harmony_alloc and traps T-OOM on null"
+    grep -E 'harmony_alloc|lc_trap\(i64 6|define.*lc_dealloc' "$TMP/alloc.ll" | head -8
 fi
 
 # trap-locs full includes the source path table; minimal/none omit it.

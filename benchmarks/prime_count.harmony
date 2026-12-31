@@ -1,0 +1,21 @@
+fn count_primes(limit: u64) -> u64 {
+    let mut count: u64 = 0;
+    let mut n: u64 = 2;
+    while (n <= limit) {
+        let mut divisor: u64 = 2;
+        while (divisor * divisor <= n && n % divisor != 0) {
+            divisor += 1;
+        }
+        if (divisor * divisor > n) { count += 1; }
+        n += 1;
+    }
+    return count;
+}
+
+fn main() -> i32 {
+    let argv = args();
+    if (argv.len() != 2) { return 2; }
+    let limit = (argv[1].len() as u64) * 100000;
+    print("{}\n", count_primes(limit));
+    return 0;
+}

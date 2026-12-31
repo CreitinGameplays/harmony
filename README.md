@@ -64,6 +64,7 @@ Also install (for fuzzing tests): https://github.com/google/honggfuzz
 | `harmony/` | The self-hosted compiler (`*.hr`); phase plan in `roadmap/harmony`. |
 | `library/core/`, `library/alloc/`, `library/std/` | Standard library for the final language. `core` (arena, `Vec`, `String`) is started. |
 | `tests/` | Test suites and fuzzing. |
+| `benchmarks/` | Reproducible Harmony vs. Rust compile and runtime benchmark. |
 | `tests/env.sh`, `tests/env.py` | Shared harness config (`HARMONY`, `HC`, `HB`); no legacy lane remains. |
 | `docs/bootstrap-retirement.md` | Legacy freeze, release and repository-protection follow-ups. |
 | `roadmap/` | Milestone checklists. |

@@ -1,0 +1,24 @@
+// Formatting macros live in the hosted prelude: no imports are needed.
+// They share one compile-time formatting primitive (#__format_into), so the
+// literal format is checked when this program is compiled.
+fn main() -> i32 {
+    let name = "Harmony";
+    let pi = 3.14159;
+
+    // Display, width, zero-fill, hex, and structural debug.
+    #println("Hello, {}!", name);
+    #println("width [{:8}]  zero {:05}  hex {:x} / {:X}", 42, 42, 255, 255);
+    #println("float {:.2}  default {}  debug {?}", pi, pi, "line\nbreak");
+    #println("char {}  bool {}  string precision {:.3}", 'A', true, "abcdef");
+
+    // #format returns an owned String; #write/#writeln target any mutable sink.
+    let summary = #format("{} items at {:.2} each", 3, 4.5);
+    let mut line = str::String::make();
+    #write(&mut line, "built: ");
+    #writeln(&mut line, "{}", summary.as_str());
+    #print("{}", line.as_str());
+
+    // Stderr is a separate stream.
+    #eprintln("done");
+    return 0;
+}

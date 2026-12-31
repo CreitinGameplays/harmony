@@ -1,0 +1,5 @@
+// Just a hello world program, nothing really crazy
+fn main() -> i32 {
+    #println("World, hello!");
+    return 0;
+}

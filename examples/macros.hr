@@ -1,0 +1,52 @@
+// Scoped macros are expanded before type checking: `expr` arguments run once,
+// `code` arguments stay lazy, packs unroll or forward, and macro locals are
+// hygienic.
+macro square(x: expr) = x * x;
+
+macro max(a: expr, b: expr) -> expr {
+    let mut best = a;
+    if (b > best) { best = b; }
+    return best;
+}
+
+macro sum(items: expr...) -> expr {
+    let mut total = 0;
+    for (item : items) {
+        total += item;
+    }
+    return total;
+}
+
+macro log_if(flag: expr, message: code) {
+    if (!flag) { return; }
+    #println("log: {}", message);
+}
+
+macro twice(body: block) {
+    body;
+    body;
+}
+
+fn side_effect(counter: &mut i32, value: i32) -> i32 {
+    *counter += 1;
+    return value;
+}
+
+fn main() -> i32 {
+    let mut calls = 0;
+    #println("square(5) = {}", #square(5));
+    #println("square(next) = {}", #square(side_effect(&mut calls, 3)));
+    #println("side effects = {} (expr evaluated once)", calls);
+
+    let best = 99;   // a caller local with the same name as a macro local
+    #println("max(3, 7) = {}  caller best = {}", #max(3, 7), best);
+    #println("sum = {}", #sum(1, 2, 3, 4));
+
+    #log_if(true, "condition was true");
+    #log_if(false, "never evaluated");
+
+    let mut n = 0;
+    #twice({ n += 1; });
+    #println("twice ran {} times", n);
+    return 0;
+}

@@ -1,0 +1,37 @@
+// Generic functions are monomorphized per concrete type. Bounds are abilities
+// such as `ord`; type arguments can usually be inferred from the call.
+fn max<T: ord>(a: T, b: T) -> T {
+    if (a < b) { return b; }
+    return a;
+}
+
+fn identity<T>(value: T) -> T {
+    return value;
+}
+
+fn first<T>(items: &[T]) -> T {
+    return items[0];
+}
+
+fn sum(items: &[i32]) -> i32 {
+    let mut total = 0;
+    let mut i: usize = 0;
+    while (i < items.len()) {
+        total += items[i];
+        i += 1;
+    }
+    return total;
+}
+
+fn main() -> i32 {
+    let biggest = max(3, 7);
+    let word = identity("generic");
+    let nums: [i32; 4] = [10, 20, 30, 40];
+    let head = first(&nums[..]);
+
+    #println("max(3, 7) = {}", biggest);
+    #println("identity = {}", word);
+    #println("first = {}  sum = {}", head, sum(&nums[..]));
+    #println("max<f64> = {:.2}", max(2.5, 1.5));
+    return 0;
+}

@@ -1,0 +1,43 @@
+// Maybe<T> (Has/Empty) and Outcome<T, E> (Good/Bad) are prelude enums.
+// An `else` clause is a compact early exit on a simple statement.
+fn checked_div(a: i32, b: i32) -> Outcome<i32, &str> {
+    if (b == 0) {
+        return Bad("division by zero");
+    }
+    return Good(a / b);
+}
+
+fn describe_div(a: i32, b: i32) {
+    let result = checked_div(a, b);
+    switch (result) {
+        case Good(value): { #println("{} / {} = {}", a, b, value); }
+        case Bad(reason): { #println("{} / {} failed: {}", a, b, reason); }
+    }
+}
+
+fn lookup(items: &[i32], index: usize) -> Maybe<i32> {
+    if (index >= items.len()) {
+        return Empty;
+    }
+    return Has(items[index]);
+}
+
+fn first_or_zero(items: &[i32]) -> i32 {
+    let first = lookup(items, 0) else return 0;
+    return first;
+}
+
+fn main() -> i32 {
+    describe_div(20, 4);
+    describe_div(1, 0);
+
+    let values: [i32; 3] = [7, 8, 9];
+    let got = lookup(&values[..], 1) else trap("index 1 exists");
+    #println("lookup(1) = {}", got);
+
+    // An empty slice makes `lookup(0)` return Empty; the else clause exits
+    // with the fallback instead of trapping.
+    let none = &values[0..0];
+    #println("first_or_zero(empty) = {}", first_or_zero(none));
+    return 0;
+}

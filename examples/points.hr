@@ -1,0 +1,38 @@
+// Structs own their fields; `methods` adds associated functions
+// (`Point::make`) and methods that borrow the receiver as `&self` or `&mut self`.
+copy struct Point {
+    x: i32;
+    y: i32;
+}
+
+methods Point {
+    fn make(x: i32, y: i32) -> Point {
+        return Point { .x = x, .y = y };
+    }
+
+    fn translate(&mut self, dx: i32, dy: i32) {
+        self.x += dx;
+        self.y += dy;
+    }
+
+    fn length_squared(&self) -> i32 {
+        return self.x * self.x + self.y * self.y;
+    }
+}
+
+fn print_point(label: &str, p: &Point) {
+    #println("{} ({}, {})  len^2 {}", label, p.x, p.y, p.length_squared());
+}
+
+fn main() -> i32 {
+    let mut p = Point::make(3, 4);
+    print_point("start", &p);
+    p.translate(1, -1);
+    print_point("moved", &p);
+
+    // `copy` structs copy on assignment, so the original stays usable.
+    let q = p;
+    print_point("copy", &q);
+    print_point("original", &p);
+    return 0;
+}

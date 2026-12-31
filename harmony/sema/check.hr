@@ -998,13 +998,17 @@ export fn needs_drop(c: &Checker, ty: i32) -> bool {
 // Structural clone is available when every part can be duplicated. Raw
 // pointers and shared references are bit-copied; &mut is never cloned.
 export fn cloneable(c: &Checker, ty: i32) -> bool {
+    let mut seen: vec::Vec<i32> = vec::Vec<i32>::make();
+    return clone_visit(c, ty, &mut seen);
+}
+
+fn clone_visit(c: &Checker, ty: i32, seen: &mut vec::Vec<i32>) -> bool {
     if (ty == types::TY_NEVER || types::type_kind(&c.types, ty) == types::CTY_MUTREF) {
         return false;
     }
     if (types::type_kind(&c.types, ty) == types::CTY_GENPARAM) {
         return genparam_has_bound(c, ty, "copy");
     }
-    let mut seen: vec::Vec<i32> = vec::Vec<i32>::make();
     let mut i: usize = 0;
     while (i < seen.len()) {
         if (*seen.get(i) == ty) { return true; }
@@ -1012,11 +1016,11 @@ export fn cloneable(c: &Checker, ty: i32) -> bool {
     }
     seen.push(ty);
     let k = types::type_kind(&c.types, ty);
-    if (k == types::CTY_ARRAY) { return cloneable(c, types::elem(&c.types, ty)); }
+    if (k == types::CTY_ARRAY) { return clone_visit(c, types::elem(&c.types, ty), seen); }
     if (k == types::CTY_STRUCT || k == types::CTY_ENUM) {
         let mut j: usize = 0;
         while (j < types::member_count(&c.types, ty)) {
-            if (!cloneable(c, types::member_type(&c.types, ty, j as i32))) { return false; }
+            if (!clone_visit(c, types::member_type(&c.types, ty, j as i32), seen)) { return false; }
             j += 1;
         }
     }
@@ -6073,6 +6077,35 @@ fn validate_copy_type(c: &mut Checker, decl: i32, ty: i32) {
 }
 
 // Checks a whole merged program. Returns the number of diagnostics.
+// Follow only inline storage edges. References and Heap break layout cycles.
+// States are unseen (0), active (1), and finished (2).
+fn check_layout(c: &mut Checker, ty: i32, at: i32, states: &mut vec::Vec<i32>) {
+    let k = types::type_kind(&c.types, ty);
+    if (k != types::CTY_ARRAY && k != types::CTY_STRUCT && k != types::CTY_ENUM) { return; }
+    let idx = ty as usize;
+    let state = *states.get(idx);
+    if (state == 2) { return; }
+    if (state == 1) {
+        add_diag(c, "TYPE-05", "recursive type has no finite size",
+                 "Break the by-value cycle with `Heap` or another indirection.", at);
+        return;
+    }
+    let decl = types::tdecl(&c.types, ty);
+    let mut loc = at;
+    if (decl >= 0) { loc = decl; }
+    states.set(idx, 1);
+    if (k == types::CTY_ARRAY) {
+        check_layout(c, types::elem(&c.types, ty), loc, states);
+    } else {
+        let mut i: usize = 0;
+        while (i < types::member_count(&c.types, ty)) {
+            check_layout(c, types::member_type(&c.types, ty, i as i32), loc, states);
+            i += 1;
+        }
+    }
+    states.set(idx, 2);
+}
+
 export fn check_program(c: &mut Checker, program: i32) -> i32 {
     if (program < 0) { return 0; }
     register_primitives(c);
@@ -6172,6 +6205,17 @@ export fn check_program(c: &mut Checker, program: i32) -> i32 {
         let fh = *c.fns.get(k);
         check_fn_body(c, fh);
         k += 1;
+    }
+    // Include concrete generic types first needed in function bodies.
+    let mut layouts = vec::Vec<i32>::filled(c.types.entries.len(), 0);
+    let ids = all_type_ids(&*c);
+    i = 0;
+    while (i < ids.len()) {
+        let ty = *ids.get(i);
+        // Start from named types so a cycle is reported at a declaration.
+        let decl = types::tdecl(&c.types, ty);
+        if (decl >= 0) { check_layout(c, ty, decl, &mut layouts); }
+        i += 1;
     }
     return c.diags.len() as i32;
 }

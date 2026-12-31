@@ -722,6 +722,14 @@ fn parse_cast(p: &mut pctx::Parser) -> i32 {
 
 // unary_expr = (- | ! | ~ | * | & [mut] | raw) unary | postfix
 fn parse_unary(p: &mut pctx::Parser) -> i32 {
+    // Both prefix chains and nested primaries re-enter through here.
+    if (!pctx::depth_enter(p)) { return -1; }
+    let h = parse_unary_core(p);
+    pctx::depth_leave(p);
+    return h;
+}
+
+fn parse_unary_core(p: &mut pctx::Parser) -> i32 {
     let start = pctx::cur(&*p).start;
     let k = pctx::cur(&*p).kind;
     if (k == token::TokKind::Minus || k == token::TokKind::Not

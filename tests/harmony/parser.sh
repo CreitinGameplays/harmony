@@ -271,6 +271,30 @@ reject_case "fn without a name" "SYN-05"
 write 'fn main( { return; }\n'
 reject_case "unclosed parameter list" "SYN-05"
 
+# Large nested expressions should get a single nesting diagnostic, not trap.
+for shape in parens unary; do
+    {
+        printf 'fn main() -> i32 { return '
+        if [ "$shape" = parens ]; then
+            printf '%5000s' '' | tr ' ' '('
+            printf '1'
+            printf '%5000s' '' | tr ' ' ')'
+        else
+            printf '%5000s' '' | tr ' ' '!'
+            printf 'true'
+        fi
+        printf '; }\n'
+    } > "$TMP/c.harmony"
+    out="$("$HB" check "$TMP/c.harmony" 2>&1)"
+    rc=$?
+    if [ "$rc" -eq 1 ] && [ "$(grep -c '^STOP  SYN-05' <<< "$out")" -eq 1 ] &&
+       grep -q 'nesting is too deep' <<< "$out" && ! grep -q '^TRAP' <<< "$out"; then
+        pass=$((pass + 1)); printf 'ok   deep %s rejected\n' "$shape"
+    else
+        fail=$((fail + 1)); printf 'FAIL deep %s (exit %s)\n' "$shape" "$rc"
+    fi
+done
+
 # Recovery: several errors in one file are all reported (§16.1 style).
 write 'fn main() { let x = 1; let y = ; let z = 3; }\n'
 out="$("$HB" check "$TMP/c.harmony" 2>&1)"

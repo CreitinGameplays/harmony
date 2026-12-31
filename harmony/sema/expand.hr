@@ -16,6 +16,7 @@ import "../../library/core/vec.hr";
 import "../../library/core/fmt.hr";
 import "../../library/core/prelude.hr";
 import "../../harmony/ast/node.hr";
+import "format_literal.hr";
 
 // The documented nesting cap. A call at depth 64 would create depth 65.
 const MAX_DEPTH: i32 = 64;
@@ -243,6 +244,20 @@ fn has_colons(s: &str) -> bool {
         i += 1;
     }
     return false;
+}
+
+// Unqualified prelude macro spellings resolve to their library modules. A
+// user-declared macro of the same name wins because this is only consulted
+// when the exact spelling is absent.
+fn prelude_alias(name: &str) -> &str {
+    if (name == "write") { return "fmt_macros::write"; }
+    if (name == "writeln") { return "fmt_macros::writeln"; }
+    if (name == "format") { return "string::format"; }
+    if (name == "print") { return "io_macros::print"; }
+    if (name == "println") { return "io_macros::println"; }
+    if (name == "eprint") { return "io_macros::eprint"; }
+    if (name == "eprintln") { return "io_macros::eprintln"; }
+    return "";
 }
 
 fn type_node(ex: &Expander, h: i32) -> bool {
@@ -1245,6 +1260,118 @@ fn error_call(ex: &mut Expander, call_h: i32) -> i32 {
     return error_node(ex, call_h);
 }
 
+fn format_write(ex: &mut Expander, body: i32, at: i32, recv: i32,
+                name: &str, value: i32) -> i32 {
+    let method = new_at(ex, node::AST_FIELD_ACC, at);
+    node::set_a(&mut ex.nodes, method, recv);
+    node::set_sval(&mut ex.nodes, method, name);
+    let call = new_at(ex, node::AST_CALL, at);
+    node::set_a(&mut ex.nodes, call, method);
+    node::push_kid(&mut ex.nodes, call, value);
+    let stmt = new_at(ex, node::AST_EXPR_STMT, at);
+    node::set_a(&mut ex.nodes, stmt, call);
+    node::push_kid(&mut ex.nodes, body, stmt);
+    return call;
+}
+
+fn expand_format_into(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
+    let n = node::get(&ex.nodes, call_h);
+    // Library newline wrappers pass an internal leading `true` flag.
+    let mut first: usize = 0;
+    if (n.kids.len() > 0) {
+        let head = node::get(&ex.nodes, *n.kids.get(0));
+        if (head.a >= 0) {
+            let marker = node::get(&ex.nodes, head.a);
+            if (marker.kind == node::AST_BOOL_LIT && marker.ival == 1) { first = 1; }
+        }
+    }
+    if (n.kids.len() < first + 2) {
+        diag(ex, "FMT-01", "expected sink and format literal",
+             "Use `#__format_into(sink, fmt, ...)`.", call_h);
+        return error_call(ex, call_h);
+    }
+    let arg = node::get(&ex.nodes, *n.kids.get(first + 1));
+    let literal = node::get(&ex.nodes, arg.a);
+    if (arg.a < 0 || literal.kind != node::AST_STRING_LIT) {
+        diag(ex, "FMT-01", "format string must be a literal",
+             "Pass a plain string literal, not a computed value.", *n.kids.get(first + 1));
+        return error_call(ex, call_h);
+    }
+    let plan = format_literal::parse(literal.sval);
+    if (!plan.valid) {
+        diag(ex, "FMT-01", "malformed format string",
+             "Check the placeholder syntax and escape literal braces as `{{` or `}}`.", arg.a);
+        return error_call(ex, call_h);
+    }
+    if (plan.fields != n.kids.len() - first - 2) {
+        diag(ex, "FMT-01", "wrong number of format arguments",
+             "Supply exactly one value for each placeholder.", call_h);
+        return error_call(ex, call_h);
+    }
+    let body = new_at(ex, node::AST_BLOCK, call_h);
+    let mut i: usize = 0;
+    while (i < plan.fields) {
+        let value = walk_expr(ex, clone_arg_expr(ex, *n.kids.get(first + i + 2)));
+        let capture = hidden_let(ex, value, hidden_arg(call_h, i + 1), "format operand", value);
+        node::set_sfx(&mut ex.nodes, capture, "format-capture");
+        node::push_kid(&mut ex.nodes, body, capture);
+        i += 1;
+    }
+    let sink = walk_expr(ex, clone_arg_expr(ex, *n.kids.get(first)));
+    let name = hidden_arg(call_h, 0);
+    let binding = hidden_let(ex, call_h, name, "format sink", sink);
+    node::set_ival(&mut ex.nodes, binding, 1);
+    node::push_kid(&mut ex.nodes, body, binding);
+    let mut field: usize = 0;
+    i = 0;
+    while (i < plan.pieces.len()) {
+        let p = *plan.pieces.get(i);
+        let recv = path_node(ex, call_h, name);
+        if (p.field) {
+            let a = node::get(&ex.nodes, *n.kids.get(first + field + 2)).a;
+            let value = path_node(ex, a, hidden_arg(call_h, field + 1));
+            let call = format_write(ex, body, a, recv, "write_str", value);
+            node::set_sfx(&mut ex.nodes, call, "format-field");
+            let mut packed = (p.width as i64 + 1) * 4 + p.style as i64;
+            packed = packed * 2;
+            if (p.zero) { packed += 1; }
+            node::set_ival(&mut ex.nodes, call, packed);
+            node::set_ival(&mut ex.nodes, node::get(&ex.nodes, call).a, p.precision as i64);
+            field += 1;
+        } else {
+            let text = new_at(ex, node::AST_STRING_LIT, arg.a);
+            let all = plan.text.as_str();
+            node::set_sval(&mut ex.nodes, text, &all[p.start..p.start + p.length]);
+            format_write(ex, body, arg.a, recv, "write_str", text);
+        }
+        i += 1;
+    }
+    if (first != 0) {
+        let newline = new_at(ex, node::AST_INT_LIT, call_h);
+        node::set_ival(&mut ex.nodes, newline, 10);
+        let recv = path_node(ex, call_h, name);
+        format_write(ex, body, call_h, recv, "write_byte", newline);
+    }
+    let out = new_at(ex, node::AST_MACRO_EXPAND, call_h);
+    if (stmt_pos == 0) {
+        // The expression form hands the owned sink back to #format.
+        let result = path_node(ex, call_h, name);
+        let ret = new_at(ex, node::AST_MACRO_RETURN, call_h);
+        set_origin(ex, ret, n.mdepth + 1, call_h);
+        let mut r = node::get(&ex.nodes, ret);
+        r.target = call_h;
+        r.a = result;
+        node::put(&mut ex.nodes, ret, r);
+        node::push_kid(&mut ex.nodes, body, ret);
+        node::set_ival(&mut ex.nodes, out, 2);
+        set_origin(ex, out, n.mdepth + 1, call_h);
+    } else {
+        node::set_ival(&mut ex.nodes, out, 1);
+    }
+    node::set_a(&mut ex.nodes, out, body);
+    return out;
+}
+
 // Lower one macro body for one call. `base` is the call's own depth.
 fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
     let n = node::get(&ex.nodes, call_h);
@@ -1257,7 +1384,18 @@ fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
         diag(ex, "MACRO-03", "macro expansion too deep", s.as_str(), call_h);
         return error_call(ex, call_h);
     }
-    let mh = find_macro(&*ex, n.sval);
+    if (n.sval == "__format_into") { return expand_format_into(ex, call_h, stmt_pos); }
+    let mut mh = find_macro(&*ex, n.sval);
+    if (mh < 0 && !has_colons(n.sval)) {
+        let alias = prelude_alias(n.sval);
+        if (alias != "") {
+            let ah = find_macro(&*ex, alias);
+            if (ah >= 0) {
+                node::set_sval(&mut ex.nodes, call_h, alias);
+                mh = ah;
+            }
+        }
+    }
     if (mh < 0) {
         let mut s: str::String = str::String::make();
         s.push("no macro named `");
@@ -1359,6 +1497,16 @@ fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
         i += 1;
     }
 
+    // A pack still exists when the caller supplies no elements.
+    if (has_pack && argc == fixed) {
+        let p = node::get(&ex.nodes, *m.kids.get(fixed));
+        let mut kind = "pack-ident";
+        if (p.sfx == "code") { kind = "pack-code"; }
+        else if (p.sfx == "expr") { kind = "pack-expr"; }
+        else if (p.sfx == "type") { kind = "pack-type"; }
+        else if (p.sfx == "block") { kind = "pack-block"; }
+        push_bind(&mut env, p.sval, kind, "", -1, vec::Vec<i32>::make());
+    }
     let mut yield_flag: i32 = 0;
     if (yields) { yield_flag = 1; }
     let body2 = subst_stmt(ex, body, &mut env, d, origin, yield_flag, 0);

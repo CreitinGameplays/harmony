@@ -1,0 +1,4 @@
+// WANT: FMT-01
+fn main() {
+    #__format_into(0, "{?} {:X}");
+}

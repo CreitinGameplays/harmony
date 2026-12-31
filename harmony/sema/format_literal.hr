@@ -1,0 +1,101 @@
+// Compile-time grammar for the formatting intrinsic. No codegen or runtime
+// dependencies: the expander consumes this plan before type checking.
+import "../../library/core/str.hr";
+import "../../library/core/vec.hr";
+
+export copy struct Piece {
+    start: usize;
+    length: usize;
+    field: bool;
+    style: i32;       // default, debug, lower hex, upper hex
+    width: i32;       // -1 means absent
+    precision: i32;   // -1 means absent
+    zero: bool;       // `{:0N}` zero-fill flag
+}
+
+export struct Format {
+    text: str::String;
+    pieces: vec::Vec<Piece>;
+    fields: usize;
+    valid: bool;
+}
+
+fn digit(b: u8) -> bool { return b >= 48u8 && b <= 57u8; }
+
+// Bound numeric specifiers before multiplying, so hostile literals receive
+// a diagnostic instead of trapping inside the compiler.
+fn number(bytes: &[u8], pos: &mut usize) -> i32 {
+    let start = *pos;
+    let mut value: i32 = 0;
+    while (*pos < bytes.len() && digit(bytes[*pos])) {
+        let d = (bytes[*pos] - 48u8) as i32;
+        if (value > (2147483647 - d) / 10) { return -1; }
+        value = value * 10 + d;
+        *pos += 1;
+    }
+    if (start == *pos) { return -1; }
+    return value;
+}
+
+fn text_piece(f: &mut Format, start: usize) {
+    let length = f.text.len() - start;
+    if (length != 0) {
+        f.pieces.push(Piece { .start = start, .length = length, .field = false,
+                             .style = 0, .width = -1, .precision = -1,
+                             .zero = false });
+    }
+}
+
+export fn parse(s: &str) -> Format {
+    let mut f = Format { .text = str::String::make(), .pieces = vec::Vec<Piece>::make(),
+                         .fields = 0, .valid = false };
+    let bytes = s.as_bytes();
+    let mut i: usize = 0;
+    let mut start: usize = 0;
+    let mut ok = true;
+    while (i < bytes.len()) {
+        let b = bytes[i];
+        i += 1;
+        if (b != 123u8 && b != 125u8) { f.text.push_byte(b); continue; }
+        if (i < bytes.len() && bytes[i] == b) { f.text.push_byte(b); i += 1; continue; }
+        if (b == 125u8) { ok = false; break; }
+        text_piece(&mut f, start);
+        start = f.text.len();
+        let mut p = Piece { .start = 0, .length = 0, .field = true,
+                            .style = 0, .width = -1, .precision = -1,
+                            .zero = false };
+        if (i < bytes.len() && bytes[i] == 63u8) {
+            p.style = 1;
+            i += 1;
+        } else if (i < bytes.len() && bytes[i] == 58u8) {
+            i += 1;
+            let spec_start = i;
+            if (i < bytes.len() && bytes[i] == 48u8) {
+                p.zero = true;
+                i += 1;
+            }
+            if (i < bytes.len() && digit(bytes[i])) {
+                p.width = number(bytes, &mut i);
+                if (p.width < 0) { ok = false; break; }
+            }
+            if (i < bytes.len() && bytes[i] == 46u8) {
+                i += 1;
+                p.precision = number(bytes, &mut i);
+                if (p.precision < 0) { ok = false; break; }
+            }
+            if (i < bytes.len() && (bytes[i] == 120u8 || bytes[i] == 88u8)) {
+                if (bytes[i] == 120u8) { p.style = 2; }
+                else { p.style = 3; }
+                i += 1;
+            }
+            if (i == spec_start) { ok = false; break; }
+        }
+        if (i >= bytes.len() || bytes[i] != 125u8) { ok = false; break; }
+        i += 1;
+        f.fields += 1;
+        f.pieces.push(p);
+    }
+    text_piece(&mut f, start);
+    f.valid = ok;
+    return f;
+}

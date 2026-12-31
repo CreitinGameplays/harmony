@@ -1,0 +1,21 @@
+// EXPECT: 0
+import "../../../library/alloc/string.hr";
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+fn main() -> i32 {
+    let text = "Aé€🦀Z";
+    let prefix = #string::format("|{:.0}|{:.1}|{:.2}|{:.3}|{:.4}|{:.99}|",
+                                 text, text, text, text, text, text);
+    if (prefix.as_str() != "||A|Aé|Aé€|Aé€🦀|Aé€🦀Z|") { return 1; }
+    let width = #string::format("|{:4}|{:2}|{:6.2}|{:4.0}|", "é🦀", text, text, text);
+    if (width.as_str() != "|  é🦀|Aé€🦀Z|    Aé|    |") { return 2; }
+    let flags = #string::format("|{:6}|{:4}|{:0}|", true, false, false);
+    if (flags.as_str() != "|  true|false|false|") { return 3; }
+    let empty = #string::format("|{:3}|{:.0}|", "", "");
+    if (empty.as_str() != "|   ||") { return 4; }
+    // Combining marks count as separate scalar values, not as bytes or glyphs.
+    let combining = #string::format("|{:.1}|{:3.2}|", "e\u{301}!", "e\u{301}!");
+    if (combining.as_str() != "|e| e\u{301}|") { return 5; }
+    return 0;
+}

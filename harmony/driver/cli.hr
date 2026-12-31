@@ -34,6 +34,7 @@ export struct Options {
     no_color: i32;              // --no-color / NO_COLOR
     dump_ast: i32;              // --dump-ast (parse-only)
     dump_tokens: i32;           // --dump-tokens (scan-only)
+    freestanding: i32;          // --freestanding: core-only prelude
 }
 
 // ok: 1 = run, 0 = print usage, -1 = bad option.
@@ -61,6 +62,7 @@ fn usage() {
     eprintln("--ascii: use ASCII glyph fallbacks for story steps");
     eprintln("--no-color: never decorate diagnostics with ANSI colour");
     eprintln("--all: lift the 5-stop / 10-warn display caps");
+    eprintln("--freestanding: load only the allocation-free core prelude");
 }
 
 fn flag_value(a: &str, flag: &str) -> &life(static) str {
@@ -117,6 +119,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         .no_color = 0,
         .dump_ast = 0,
         .dump_tokens = 0,
+        .freestanding = 0,
     };
     if (av.len() < 2) { usage(); return ParseResult { .ok = 0, .opts = o }; }
     let mut i: usize = 1;
@@ -141,6 +144,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         if (a == "--deny-unchecked") { o.deny_unchecked = 1; i += 1; continue; }
         if (a == "--ascii") { o.ascii = 1; i += 1; continue; }
         if (a == "--no-color") { o.no_color = 1; i += 1; continue; }
+        if (a == "--freestanding") { o.freestanding = 1; i += 1; continue; }
         if (a == "--version") { o.cmd = CMD_VERSION; i += 1; continue; }
         if (a == "--dump-ast") { o.dump_ast = 1; i += 1; continue; }
         if (a == "--dump-tokens") { o.dump_tokens = 1; i += 1; continue; }

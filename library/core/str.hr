@@ -191,6 +191,16 @@ methods String {
         }
     }
 
+    export fn write_str(&mut self, s: &str) {
+        self.push(s);
+    }
+
+    // A lone non-ASCII byte is not valid UTF-8. Use write_str for whole text.
+    export fn write_byte(&mut self, b: u8) {
+        assert(b < 128u8, "String.write_byte requires an ASCII byte");
+        self.push_byte(b);
+    }
+
     // Appends a decimal integer.
     export fn push_i64(&mut self, v: i64) {
         let mut buf: [u8; 24] = [0u8; 24];

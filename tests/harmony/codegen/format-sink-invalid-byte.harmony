@@ -1,0 +1,7 @@
+// EXPECT-TRAP: T-ASSERT
+import "../../../library/core/str.hr";
+
+fn main() {
+    let mut text = str::String::make();
+    text.write_byte(255u8);
+}

@@ -1,0 +1,24 @@
+// EXPECT: 0
+import "../../../library/alloc/string.hr";
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+fn main() -> i32 {
+    let basic = #string::format("{}|{}|{}|{}|{}", 2.5, 3.0, 0.0, -2.5, 1.5f32);
+    if (basic.as_str() != "2.5|3.0|0.0|-2.5|1.5") { return 1; }
+    let fixed = #string::format("{:.0}|{:.2}|{:.6}|{:.8}", 3.9, 3.14159, 3.14159, 3.14159265);
+    if (fixed.as_str() != "3|3.14|3.141590|3.14159265") { return 2; }
+    let padded = #string::format("|{:8}|{:08.2}|{:08.2}|", 3.14, 3.14159, -3.14159);
+    if (padded.as_str() != "|    3.14|00003.14|-0003.14|") { return 3; }
+    let wide = #string::format("|{:.15}|{:010.2}|", 1.5, 3.14);
+    if (wide.as_str() != "|1.500000000000000|0000003.14|") { return 4; }
+    let nan = 0.0 / 0.0;
+    let inf = 1.0 / 0.0;
+    let ninf = -1.0 / 0.0;
+    let special = #string::format("{}|{}|{}|{:5}|", nan, inf, ninf, nan);
+    if (special.as_str() != "NaN|inf|-inf|  NaN|") { return 5; }
+    // Rounding at the sixth fractional digit carries into the integer part.
+    let carry = #string::format("{}|{:.2}", 9.9999999, 9.999);
+    if (carry.as_str() != "10.0|10.00") { return 6; }
+    return 0;
+}

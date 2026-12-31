@@ -1,0 +1,26 @@
+// EXPECT: 0
+import "../../../library/core/fmt_debug.hr";
+import "../../../library/core/str.hr";
+
+fn main() -> i32 {
+    let input = "a\"\\\0\t\n\r\u{1}\u{1f}\u{7f}é€🦀";
+    let mut out = str::String::make();
+    out.write_str("\"");
+    let mut at: usize = 0;
+    while (at < input.len()) {
+        let part = fmt_debug::segment(input, at);
+        if (!part.valid || part.next <= at) { return 1; }
+        out.write_str(part.text);
+        at = part.next;
+    }
+    out.write_str("\"");
+    if (out.as_str() != "\"a\\\"\\\\\\0\\t\\n\\r\\u{1}\\u{1f}\\u{7f}é€🦀\"") { return 2; }
+    if (fmt_debug::segment("", 0).valid) { return 3; }
+    if (fmt_debug::segment(input, input.len()).valid) { return 4; }
+    if (fmt_debug::segment(input, 18446744073709551615u64 as usize).valid) { return 5; }
+    let unicode = "é€🦀";
+    if (fmt_debug::segment(unicode, 1).valid) { return 6; }
+    if (fmt_debug::segment(unicode, 3).valid) { return 7; }
+    if (fmt_debug::segment(unicode, 6).valid) { return 8; }
+    return 0;
+}

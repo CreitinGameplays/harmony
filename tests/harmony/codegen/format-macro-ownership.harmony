@@ -1,0 +1,21 @@
+// EXPECT: 0
+// EXPECT-STDOUT-B64: ZHJvcCA5CmRyb3AgNQo=
+// Owning places are borrowed, not moved, and owning temporaries drop once.
+struct Owner { id: i32; }
+
+methods Owner {
+    fn cleanup(&mut self) { #print("drop {}\n", self.id); }
+    fn show(&self, sink: &mut str::String) { sink.write_str("owned"); }
+}
+
+fn main() -> i32 {
+    let owner = Owner { .id = 5 };
+    let mut sink = #format("");
+    #write(&mut sink, "{}", owner);
+    if (sink.as_str() != "owned") { return 1; }
+    if (owner.id != 5) { return 2; }
+    sink.clear();
+    #write(&mut sink, "{}", Owner { .id = 9 });
+    if (sink.as_str() != "owned") { return 3; }
+    return 0;
+}

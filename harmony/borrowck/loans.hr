@@ -412,9 +412,12 @@ fn call_expr(b: &mut Loans, c: &mut check::Checker, h: i32, n: &node::Node,
         i += 1;
     }
     if (self_kind != 0) {
+        let before_recv = b.loans.len();
         let recv = node::get(&c.nodes, n.a).a;
         let p = path_of(&*c, recv);
         make_loan(b, c, &p, self_kind, -1, recv, blk, pos);
+        // A unit-returning call cannot return its receiver loan.
+        if (n.ty == types::TY_UNIT) { end_temps(b, before_recv); }
     }
 }
 

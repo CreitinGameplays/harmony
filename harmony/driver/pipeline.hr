@@ -32,6 +32,7 @@ import "process.hr";
 struct Discovery {
     ok: i32;                    // 0 = all modules found
     mods: vec::Vec<loader::Module>;
+    prelude: vec::Vec<str::String>;
     root: &str;
     missing: &str;
 }
@@ -84,10 +85,50 @@ fn discover_module(path: &str, mods: &mut vec::Vec<loader::Module>,
     return 0;
 }
 
-fn discover(root: &str) -> Discovery {
+// True when the source contains an unqualified macro call spelling `name`.
+// Comments and strings may trigger a harmless extra prelude load; the
+// qualified `#module::name` form is ignored because its import supplies it.
+fn source_has_macro_call(src: &str, name: &str) -> bool {
+    let b = src.as_bytes();
+    let nb = name.as_bytes();
+    let mut i: usize = 0;
+    while (i < b.len()) {
+        if (b[i] != 35u8) { i += 1; continue; }
+        let mut j = i + 1;
+        while (j < b.len() && (b[j] == 32u8 || b[j] == 9u8
+                               || b[j] == 10u8 || b[j] == 13u8)) {
+            j += 1;
+        }
+        let start = j;
+        while (j < b.len() && str::is_ident_cont(b[j])) { j += 1; }
+        if (j - start == nb.len() && j < b.len() + 1) {
+            let mut same = true;
+            let mut k: usize = 0;
+            while (k < nb.len()) {
+                if (start + k >= b.len() || b[start + k] != nb[k]) { same = false; }
+                k += 1;
+            }
+            if (same && (j >= b.len() || b[j] != 58u8)) { return true; }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn add_prelude_path(d: &mut Discovery, visited: &mut vec::Vec<str::String>,
+                    missing: &mut str::String, path: &str) -> i32 {
+    let mut p: str::String = str::String::make();
+    p.push(path);
+    d.prelude.push(p);
+    if (discover_module(path, &mut d.mods, visited, missing) != 0) { return -1; }
+    return 0;
+}
+
+fn discover(root: &str, freestanding: i32) -> Discovery {
     let mut d = Discovery {
         .ok = 0,
         .mods = vec::Vec<loader::Module>::make(),
+        .prelude = vec::Vec<str::String>::make(),
         .root = root,
         .missing = "",
     };
@@ -96,6 +137,48 @@ fn discover(root: &str) -> Discovery {
     if (discover_module(root, &mut d.mods, &mut visited, &mut missing) != 0) {
         d.ok = -1;
         d.missing = missing.as_str();
+        return d;
+    }
+    // Scan the whole graph so an imported module may also call a prelude
+    // macro without importing the macro module itself.
+    let mut need_fmt = false;
+    let mut need_string = false;
+    let mut need_io = false;
+    let mut mi: usize = 0;
+    while (mi < d.mods.len()) {
+        let src = d.mods.get(mi).src;
+        if (source_has_macro_call(src, "write")
+            || source_has_macro_call(src, "writeln")) {
+            need_fmt = true;
+        }
+        if (freestanding == 0) {
+            if (source_has_macro_call(src, "format")) { need_string = true; }
+            if (source_has_macro_call(src, "print")
+                || source_has_macro_call(src, "println")
+                || source_has_macro_call(src, "eprint")
+                || source_has_macro_call(src, "eprintln")) {
+                need_io = true;
+            }
+        }
+        mi += 1;
+    }
+    if (need_fmt) {
+        if (add_prelude_path(&mut d, &mut visited, &mut missing,
+                             "library/core/fmt_macros.hr") != 0) {
+            d.ok = -1; d.missing = missing.as_str(); return d;
+        }
+    }
+    if (need_string) {
+        if (add_prelude_path(&mut d, &mut visited, &mut missing,
+                             "library/alloc/string.hr") != 0) {
+            d.ok = -1; d.missing = missing.as_str(); return d;
+        }
+    }
+    if (need_io) {
+        if (add_prelude_path(&mut d, &mut visited, &mut missing,
+                             "library/std/io_macros.hr") != 0) {
+            d.ok = -1; d.missing = missing.as_str(); return d;
+        }
     }
     return d;
 }
@@ -528,13 +611,14 @@ export fn emit_c_stub(format: i32, all: i32, ascii: i32, no_color: i32) -> i32 {
 export fn run(cmd: i32, input: &str, output: &str, opt: &str,
              opt_given: i32, format: i32, jobs: i32, llvmc: i32,
              strict: i32, deny_unchecked: i32, all: i32,
-             ascii: i32, no_color: i32, verbose: i32) -> i32 {
+             ascii: i32, no_color: i32, verbose: i32,
+             freestanding: i32) -> i32 {
     if (input == "") {
         eprintln("harmony: no input file");
         return process::EXIT_USAGE;
     }
     let root = loader::normalize_path(input);
-    let d = discover(root);
+    let d = discover(root, freestanding);
     if (d.ok != 0) {
         // A missing *input file* remains a usage error (exit 2), matching the
         // legacy driver. A missing *import* is a structured NAME-04 stop.
@@ -556,7 +640,8 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
 
     let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
     let mut ns: node::Nodes = node::nodes_make();
-    let loaded = loader::load(&mut ns, &mut arena, &d.mods, root);
+    let loaded = loader::load_with_prelude(&mut ns, &mut arena, &d.mods, root,
+                                          &d.prelude);
     render_diags(&loaded.diags, format, all, ascii, no_color);
     if (loaded.program < 0 || diagnostics::stop_count(&loaded.diags) != 0) {
         return process::EXIT_STOP;

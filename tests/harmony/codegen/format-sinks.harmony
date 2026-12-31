@@ -1,0 +1,20 @@
+// EXPECT: 0
+// EXPECT-OUT: stdout sink
+import "../../../library/core/str.hr";
+import "../../../library/std/io.hr";
+
+fn main() -> i32 {
+    let mut text = str::String::make();
+    text.write_str("héllo");
+    text.write_byte(10u8);
+    if (text.as_str() != "héllo\n") { return 1; }
+
+    let mut out = io::stdout();
+    out.write_str("");
+    out.write_str("stdout sink");
+    out.write_byte(10u8);
+    let mut err = io::stderr();
+    err.write_str("stderr sink");
+    err.write_byte(10u8);
+    return 0;
+}

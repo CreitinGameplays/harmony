@@ -1,0 +1,33 @@
+// Borrowed process streams. These handles do not own or close their fds.
+import "sys.hr";
+
+export struct Stdout {}
+export struct Stderr {}
+
+export fn stdout() -> Stdout { return Stdout {}; }
+export fn stderr() -> Stderr { return Stderr {}; }
+
+fn write_all(fd: i32, bytes: &[u8]) {
+    let mut off: usize = 0;
+    while (off < bytes.len()) {
+        let n = sys::write(fd, raw(&bytes[off]), bytes.len() - off);
+        if (n == -4) { continue; }  // Linux EINTR: retry without advancing.
+        if (n <= 0) { trap("could not write to process stream"); }
+        off += n as usize;
+    }
+}
+
+fn write_one(fd: i32, b: u8) {
+    let bytes: [u8; 1] = [b];
+    write_all(fd, &bytes[..]);
+}
+
+methods Stdout {
+    export fn write_str(&mut self, text: &str) { write_all(1, text.as_bytes()); }
+    export fn write_byte(&mut self, b: u8) { write_one(1, b); }
+}
+
+methods Stderr {
+    export fn write_str(&mut self, text: &str) { write_all(2, text.as_bytes()); }
+    export fn write_byte(&mut self, b: u8) { write_one(2, b); }
+}

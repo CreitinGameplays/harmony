@@ -5,19 +5,19 @@ File Extension: .harmony (default), .hr (secondary)
 - Always ensure that you are following all the instructions in this file correctly.
 
 # Project Rules
-- Don't use sub-agents.
 - Read the project layout first.
 - **Never** hardcode host/user home filepaths in the source code. Repo should work in any machine.
 - **Read important parts of the harmony.md docs (but not everything at once)**.
 - **Never** hardcode "/opencode/" in any part of the source code.
 - **Final `harmony` and its future compiler updates will use Semantic Versioning 2.0.0 (and all of its rules) and**
-  **Rolling Support only (no bugfix backporting to previous branches)!**
+  **Rolling Support only!**
   MAJOR = breaking API changes (like major refactor/rewrites...).
   MINOR = improvements, small additions, backwards compatible (e.g, `1.8` still must compile `1.0`/`1.1` era-code).
   PATCH = bug fixes.
   Root dir `VERSION` file must be auto re-generated: `MAJOR.MINOR.PATCH-dev/beta/stable.number+<short-commit-sha>`.
-  Example: `1.0.0-dev.1+130fa507`. Branches names should be as follows (just an example): `1.0`, `1.1`, `2.0`, and so on.
+  Example: `1.0.0-dev.1+130fa507`. Tag names should be as follows (just an example): `1.0.0`, `1.1.2`, `2.0.4`, and so on.
   `1.0` will only come once the final `harmony` language is fully implemented.
+- We are only going to release tags now, no new branches.
 - Make sure `VERSION` is always up-to-date.
 - Compiler quirks should also be fixed if found.
 - The latest compiler release will always be the next seed.
@@ -29,6 +29,7 @@ File Extension: .harmony (default), .hr (secondary)
 - Remove the `.gitkeep` file(s) once the target dir has real content(s).
 - Keep source code files and subdirs well organized.
 - Temp files must go outside repo dir (use `/tmp` instead).
+- Always add a "// TODO" comment with a short description in the code when something is not 100% implemented. Remove when done.
 - Also fix any other bug before reporting success.
 - *PRIORITIZE writing LLVM backend!! C backend comes later*
 - *PREFER things to be auto resizable when possible instead of a fixed value!*
@@ -63,6 +64,7 @@ File Extension: .harmony (default), .hr (secondary)
 - Use `make` with `-j$(nproc)` arg to use all cores when compiling.
 - Also keep compilation warning-free.
 - **Do NOT** hardcode harmony.md docs sections (§) in source code, not even in the reports (only in code comments they are allowed).
+- Try to avoid hardcoding anything that assumes a single platform (for example, code within a library that only works on Linux and causes issues on Windows/macOS).
 - All risks are accepted.
 - There are zero time constraints.
 - Always add helpful comments in the code.
@@ -98,4 +100,54 @@ tests/... <- the current tests
 roadmap/... <- the language roadmap
 docs/... <- language documentations
 (others remain the same)
+```
+
+Proposed `library/` Tree:
+```
+library/
+├── core/                         ← freestanding, 0 allocations, 0 OS calls (`core.hlib`)
+│   ├── prelude.hr                ← Maybe, Outcome, Ordering, trap/assert/unreachable, core macros
+│   ├── mem.hr                    ← drop, leak, swap, replace, sizeof/align helpers
+│   ├── raw.hr                    ← Raw::null, is_null, plus, minus, read, write, reinterpret
+│   ├── num.hr                    ← try_*/wrap_*/sat_* ops, narrow/wrap/sat/approx, MIN/MAX
+│   ├── cmp.hr                    ← min, max, clamp, Ordering
+│   ├── char.hr                   ← from_code, ASCII/Unicode classification & case
+│   ├── str.hr                    ← UTF-8 validation, chars(), bytes(), find, split, char-boundary checks
+│   ├── slice.hr                  ← &[T] / &[T; _, ...] helpers, Iter/IterMut, split_at_mut, sort_by
+│   ├── range.hr                  ← Range, RangeInclusive (`a..b`, `a..=b` lowering targets)
+│   ├── fmt.hr                    ← Formatter, show() protocol, number/float-to-text (§19.8.6)
+│   ├── trap.hr                   ← trap, assert, unreachable, custom `on_trap` hook (§19.8.4)
+│   └── macros.hr                 ← core `#` macros (`#or_else`, `#all_true`, `#debug_assert`, etc.)
+│
+├── alloc/                        ← requires allocator, still 0 OS/files/threads (`alloc.hlib`)
+│   ├── alloc.hr                  ← alloc<T>, dealloc, OOM trap policy (`T-OOM`)
+│   ├── heap.hr                   ← Heap<T>, cleanup, into_raw, from_raw
+│   ├── vec.hr                    ← Vec<T>, Drain, `#vec(...)` macro
+│   ├── string.hr                 ← String (UTF-8 wrapper over Vec<u8>), .own(), push_str, clone
+│   ├── shared.hr                 ← (moved from std/) Shared<T>, Weak<T> (only needs alloc, not OS)
+│   ├── collections/
+│   │   ├── hashmap.hr            ← HashMap<K, V>, HashSet<T>
+│   │   ├── deque.hr              ← Deque<T> (ring buffer)
+│   │   └── btree.hr              ← ordered map/set (optional, post-v1)
+│   └── nd.hr                     ← NdVec (contiguous dynamic 2D/3D/4D/5D... arrays)
+│
+├── runtime/                      ← freestanding C/startup + host ABI glue (`rt.o` / `rt.bc`)
+│   ├── rt.c                      ← allocator wrappers, lc_trap, T-STACK guard, memset/memcpy/memmove
+│   ├── hostmain.c                ← OS entry, argv setup, calling `main`, exit status forwarding
+│   ├── llvmc.c                   ← libLLVM C-API wrapper shim (for compiler/tooling)
+│   └── rt_freestanding.c         ← minimal trap/mem stubs for bare-metal targets (future)
+│
+└── std/                          ← hosted OS layer (`std.hlib`, re-exports core + alloc)
+    ├── sys.hr                    ← (existing) raw syscalls / libc bindings, exit()
+    ├── thread.hr                 ← (existing) spawn, Thread::join/detach, Share<T>, ThreadArg
+    ├── sync.hr                   ← Mutex<T>, RwLock<T>, Condvar, Channel<T>, Atomics (over futex hooks)
+    ├── io.hr                     ← IoError, stdin/stdout/stderr, read_line, print/println/eprintln
+    ├── fs.hr                     ← File (with `cleanup`), read_to_string, write, metadata, read_dir
+    ├── path.hr                   ← PathBuf / Path normalization, stem, extension, join
+    ├── env.hr                    ← args() -> Vec<String>, var(), current_dir()
+    ├── process.hr                ← Command builder, spawn/wait/pipe (needed to build `chord` in Harmony!)
+    ├── time.hr                   ← Instant, Duration, sleep(), monotonic/wall clocks
+    ├── math.hr                   ← sqrt, sin, cos, pow, floor, etc. (safe wrappers over libm)
+    ├── rand.hr                   ← PRNG + OS entropy (getrandom)
+    └── net.hr                    ← basic TcpListener, TcpStream, UdpSocket, IpAddr
 ```

@@ -1,0 +1,16 @@
+// EXPECT: 0
+import "../../../library/core/fmt.hr";
+import "../../../library/core/fmt_integer.hr";
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+fn main() -> i32 {
+    let min = fmt_integer::IntegerText::signed(-9223372036854775807i64 - 1i64,
+                                       fmt::FmtStyle::Default);
+    let max = fmt_integer::IntegerText::unsigned(18446744073709551615u64,
+                                         fmt::FmtStyle::UpperHex);
+    let mut out = str::String::make();
+    #fmt_macros::write(&mut out, "{}:{}", min.as_str(), max.as_str());
+    if (out.as_str() != "-9223372036854775808:FFFFFFFFFFFFFFFF") { return 1; }
+    return 0;
+}

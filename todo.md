@@ -835,6 +835,13 @@ and (c) treat the latest compiler release as the next seed.
       `library/core/prelude.hr`. `drop`/`leak` and generic `Maybe`/`Outcome`
       helpers need monomorphized clone/drop glue before they can move out of
       the compiler; the limitation is documented in the library source.
+- [ ] Replace the legacy output builtins with library macros; staging now
+      supports integer decimal/debug/hex, width for integer, character,
+      boolean and text values, UTF-8-safe text precision, Unicode character
+      display and debug escaping, booleans, plus custom `show_spec` dispatch.
+      Remaining primitive formatting,
+      prelude cutover, backend removal and seed qualification are tracked in
+      `docs/format-macros-plan.md`.
 - [x] `String`/`.own()`, `Vec`, `Heap`, `Maybe`/`Has`/`Empty`,
       `Outcome`/`Good`/`Bad` and `str` slices with char-boundary traps are
       present as lang items plus `library/core/{str,vec,mem}.hr` and the

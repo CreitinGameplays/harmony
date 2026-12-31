@@ -1,0 +1,36 @@
+// EXPECT: 0
+import "../../../library/alloc/string.hr";
+import "../../../library/core/fmt.hr";
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+struct ZeroSpec {}
+
+methods ZeroSpec {
+    fn show_spec(&self, sink: &mut str::String, spec: fmt::FmtSpec) {
+        if (spec.zero) { sink.write_str("Z"); }
+        else { sink.write_str("n"); }
+        if (spec.width == 5) { sink.write_str("5"); }
+        else { sink.write_str("0"); }
+    }
+}
+
+fn main() -> i32 {
+    let min: i64 = -9223372036854775807i64 - 1i64;
+    let ints = #string::format(
+        "|{:04}|{:05}|{:022}|{:04}|{:04x}|{:06X}|",
+        42i32, -12i32, min, 0u8, 175u32, 255u32);
+    if (ints.as_str() != "|0042|-0012|-009223372036854775808|0000|00af|0000FF|") {
+        return 1;
+    }
+    let omitted = #string::format("|{:0}|{:0}|", 0u8, -12i32);
+    if (omitted.as_str() != "|0|-12|") { return 2; }
+    let odd = #string::format("|{:05}|{:06}|{:04}|{:05}|", true, false, 'a', "ab");
+    if (odd.as_str() != "|0true|0false|000a|000ab|") { return 3; }
+    let truncated = #string::format("|{:05.1}|{:04.1}|", "abc", "\u{e9}x");
+    if (truncated.as_str() != "|0000a|000\u{e9}|") { return 4; }
+    let value = ZeroSpec {};
+    let custom = #string::format("|{:05}|{:0}|", value, value);
+    if (custom.as_str() != "|Z5|Z0|") { return 5; }
+    return 0;
+}

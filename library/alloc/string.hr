@@ -1,0 +1,9 @@
+import "../core/str.hr";
+import "../core/fmt.hr";
+import "../core/fmt_integer.hr";
+import "../core/fmt_float.hr";
+import "../core/fmt_debug.hr";
+
+export macro format(fmt: code, args: code...) -> expr {
+    return #__format_into(str::String::make(), fmt, args...);
+}

@@ -206,6 +206,9 @@ fn warn_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) -
         col = n.col;
         if (n.src_path != "") { file = n.src_path; }
     }
+    // Library modules are maintained code with audited `unchecked` blocks.
+    // Keep user builds quiet instead of surfacing their blast-radius notes.
+    if (str::starts_with(file, "library/")) { return -1; }
     let source = source_for(&*c, file);
     c.diags.push(fmt::make(code, fmt::Severity::Warn, title, summary,
                            file, line, col, source));
@@ -3669,7 +3672,630 @@ fn check_fn_ptr_call(c: &mut Checker, at: i32, fty: i32,
 }
 
 // A call expression: method, explicit generic, plain, or not-callable.
+// A fresh view expression for the formatted local, never sharing an AST node
+// between two sink calls.
+fn format_view_expr(c: &mut Checker, name: &str, is_text: bool) -> i32 {
+    let local = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, local, name);
+    if (is_text) { return local; }
+    let method = node::new_node(&mut c.nodes, node::AST_FIELD_ACC);
+    node::set_a(&mut c.nodes, method, local);
+    node::set_sval(&mut c.nodes, method, "as_str");
+    let call = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, call, method);
+    return call;
+}
+
+// Rebuild a sink method call from a format-field node. Each call gets its own
+// sink path and method node so the AST remains a tree.
+fn format_sink_call(c: &mut Checker, n: &node::Node, method: &str, value: i32) -> i32 {
+    let recv = node::get(&c.nodes, n.a).a;
+    let rn = node::get(&c.nodes, recv);
+    let sink = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, sink, rn.sval);
+    let acc = node::new_node(&mut c.nodes, node::AST_FIELD_ACC);
+    node::set_a(&mut c.nodes, acc, sink);
+    node::set_sval(&mut c.nodes, acc, method);
+    let call = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, call, acc);
+    node::push_kid(&mut c.nodes, call, value);
+    return call;
+}
+
+fn format_expr_stmt(c: &mut Checker, value: i32) -> i32 {
+    let stmt = node::new_node(&mut c.nodes, node::AST_EXPR_STMT);
+    node::set_a(&mut c.nodes, stmt, value);
+    return stmt;
+}
+
+// Keep integer digits in a scoped local until write_str has consumed its
+// borrowed view. This produces ordinary AST before ownership analysis.
+fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
+                        operand: i32, ty: i32, style: i64, width: i64,
+                        precision: i64, zero: bool) -> i32 {
+    let mut name = str::String::make();
+    name.push("$format_integer_");
+    name.push_i64(h as i64);
+    let path = node::new_node(&mut c.nodes, node::AST_PATH);
+    let mut ctor = "fmt_integer::IntegerText::unsigned";
+    let mut target_ty = types::TY_U64;
+    let is_text = ty == types::TY_BOOL
+        || types::type_kind(&c.types, ty) == types::CTY_STRREF;
+    if (types::is_signed(ty)) {
+        ctor = "fmt_integer::IntegerText::signed";
+        target_ty = types::TY_I64;
+    }
+    if (ty == types::TY_CHAR) {
+        ctor = "fmt_integer::IntegerText::character";
+        if (style == 1) { ctor = "fmt_integer::IntegerText::character_debug"; }
+        target_ty = types::TY_CHAR;
+    }
+    if (ty == types::TY_BOOL) { ctor = "fmt_integer::boolean_text"; }
+    else if (is_text) { ctor = "fmt_integer::text_prefix"; }
+    node::set_sval(&mut c.nodes, path, ctor);
+    let mut value = operand;
+    if (ty != types::TY_CHAR && !is_text) {
+        value = node::new_node(&mut c.nodes, node::AST_AS);
+        node::set_a(&mut c.nodes, value, operand);
+        node::set_b(&mut c.nodes, value, ty_to_ast_h(c, target_ty));
+    }
+    let spec = node::new_node(&mut c.nodes, node::AST_PATH);
+    let mut style_name = "fmt::FmtStyle::Default";
+    if (style == 1) { style_name = "fmt::FmtStyle::Debug"; }
+    if (style == 2) { style_name = "fmt::FmtStyle::Hex"; }
+    if (style == 3) { style_name = "fmt::FmtStyle::UpperHex"; }
+    node::set_sval(&mut c.nodes, spec, style_name);
+    let construct = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, construct, path);
+    node::push_kid(&mut c.nodes, construct, value);
+    if (!is_text) {
+        node::push_kid(&mut c.nodes, construct, spec);
+    } else if (ty != types::TY_BOOL) {
+        let precision_node = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, precision_node, precision);
+        node::push_kid(&mut c.nodes, construct, precision_node);
+    }
+    let binding = node::new_node(&mut c.nodes, node::AST_LET);
+    node::set_sval(&mut c.nodes, binding, name.as_str());
+    node::set_b(&mut c.nodes, binding, construct);
+
+    let block = node::new_node(&mut c.nodes, node::AST_BLOCK);
+    node::push_kid(&mut c.nodes, block, binding);
+    let split_sign = zero && width > 0 && !is_text && ty != types::TY_CHAR && types::is_signed(ty);
+    if (width > 0) {
+        // Stream padding directly; width can exceed the fixed digit buffer.
+        let mut count_name = str::String::make();
+        count_name.push("$format_width_");
+        count_name.push_i64(h as i64);
+        let length_local = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, length_local, name.as_str());
+        let length_method = node::new_node(&mut c.nodes, node::AST_FIELD_ACC);
+        node::set_sval(&mut c.nodes, length_method, "len");
+        node::set_a(&mut c.nodes, length_method, length_local);
+        let length_call = node::new_node(&mut c.nodes, node::AST_CALL);
+        if (is_text) {
+            let counter = node::new_node(&mut c.nodes, node::AST_PATH);
+            node::set_sval(&mut c.nodes, counter, "fmt_integer::scalar_count");
+            node::set_a(&mut c.nodes, length_call, counter);
+            node::push_kid(&mut c.nodes, length_call, length_local);
+        } else {
+            node::set_a(&mut c.nodes, length_call, length_method);
+        }
+        let mut initial = length_call;
+        if (ty == types::TY_CHAR) {
+            // Width counts the scalar, not the length of its UTF-8 encoding.
+            initial = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+            node::set_ival(&mut c.nodes, initial, 1);
+        }
+        let count = node::new_node(&mut c.nodes, node::AST_LET);
+        node::set_sval(&mut c.nodes, count, count_name.as_str());
+        node::set_ival(&mut c.nodes, count, 1);
+        node::set_b(&mut c.nodes, count, initial);
+        node::push_kid(&mut c.nodes, block, count);
+
+        if (split_sign) {
+            // A zero-filled negative number keeps its sign before the zeros.
+            let sign_path = node::new_node(&mut c.nodes, node::AST_PATH);
+            node::set_sval(&mut c.nodes, sign_path, "fmt_integer::sign");
+            let sign_call = node::new_node(&mut c.nodes, node::AST_CALL);
+            node::set_a(&mut c.nodes, sign_call, sign_path);
+            node::push_kid(&mut c.nodes, sign_call,
+                           format_view_expr(c, name.as_str(), is_text));
+            node::push_kid(&mut c.nodes, block,
+                           format_expr_stmt(c, format_sink_call(c, n, "write_str", sign_call)));
+        }
+
+        let count_read = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, count_read, count_name.as_str());
+        let limit = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, limit, width);
+        let cond = node::new_node(&mut c.nodes, node::AST_BINARY);
+        node::set_sval(&mut c.nodes, cond, "<");
+        node::set_a(&mut c.nodes, cond, count_read);
+        node::set_b(&mut c.nodes, cond, limit);
+        let mut fill: i64 = 32;
+        if (zero) { fill = 48; }
+        let pad = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, pad, fill);
+        let byte_call = format_sink_call(c, n, "write_byte", pad);
+        let byte_stmt = format_expr_stmt(c, byte_call);
+        let count_place = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, count_place, count_name.as_str());
+        let one = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, one, 1);
+        let increment = node::new_node(&mut c.nodes, node::AST_ASSIGN);
+        node::set_sval(&mut c.nodes, increment, "+=");
+        node::set_a(&mut c.nodes, increment, count_place);
+        node::set_b(&mut c.nodes, increment, one);
+        let loop_body = node::new_node(&mut c.nodes, node::AST_BLOCK);
+        node::push_kid(&mut c.nodes, loop_body, byte_stmt);
+        node::push_kid(&mut c.nodes, loop_body, increment);
+        let loop = node::new_node(&mut c.nodes, node::AST_WHILE);
+        node::set_a(&mut c.nodes, loop, cond);
+        node::set_b(&mut c.nodes, loop, loop_body);
+        node::push_kid(&mut c.nodes, block, loop);
+    }
+    let mut final_view = format_view_expr(c, name.as_str(), is_text);
+    if (split_sign) {
+        let mag_path = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, mag_path, "fmt_integer::magnitude_view");
+        let mag_call = node::new_node(&mut c.nodes, node::AST_CALL);
+        node::set_a(&mut c.nodes, mag_call, mag_path);
+        node::push_kid(&mut c.nodes, mag_call, final_view);
+        final_view = mag_call;
+    }
+    let write = format_sink_call(c, n, "write_str", final_view);
+    node::push_kid(&mut c.nodes, block, format_expr_stmt(c, write));
+    let mut lowered = node::get(&c.nodes, h);
+    lowered.kind = node::AST_MACRO_EXPAND;
+    lowered.a = block;
+    lowered.ival = 1;
+    lowered.sfx = "";
+    lowered.kids = vec::Vec<i32>::make();
+    node::put(&mut c.nodes, h, lowered);
+    let expansion = node::get(&c.nodes, h);
+    return check_macro_expand(c, h, &expansion);
+}
+
+// Fixed-decimal float formatting through the allocation-free library buffer.
+// Extra fractional zeros beyond the computed digits stream to the sink so a
+// large precision cannot overflow the stack buffer.
+fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
+                      operand: i32, ty: i32, width: i64,
+                      precision: i64, zero: bool) -> i32 {
+    let mut name = str::String::make();
+    name.push("$format_float_");
+    name.push_i64(h as i64);
+    let mut value = operand;
+    if (ty != types::TY_F64) {
+        value = node::new_node(&mut c.nodes, node::AST_AS);
+        node::set_a(&mut c.nodes, value, operand);
+        node::set_b(&mut c.nodes, value, ty_to_ast_h(c, types::TY_F64));
+    }
+    let mut computed: i64 = -1;
+    if (precision >= 0) {
+        computed = precision;
+        if (computed > 12) { computed = 12; }
+    }
+    let path = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, path, "fmt_float::FloatText::format");
+    let precision_node = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+    node::set_ival(&mut c.nodes, precision_node, computed);
+    let construct = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, construct, path);
+    node::push_kid(&mut c.nodes, construct, value);
+    node::push_kid(&mut c.nodes, construct, precision_node);
+    let binding = node::new_node(&mut c.nodes, node::AST_LET);
+    node::set_sval(&mut c.nodes, binding, name.as_str());
+    node::set_b(&mut c.nodes, binding, construct);
+
+    let block = node::new_node(&mut c.nodes, node::AST_BLOCK);
+    node::push_kid(&mut c.nodes, block, binding);
+    let mut extra: i64 = 0;
+    if (precision > 12) { extra = precision - 12; }
+    let split_sign = zero && width > 0;
+    if (width > 0) {
+        let length_local = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, length_local, name.as_str());
+        let length_method = node::new_node(&mut c.nodes, node::AST_FIELD_ACC);
+        node::set_sval(&mut c.nodes, length_method, "len");
+        node::set_a(&mut c.nodes, length_method, length_local);
+        let length_call = node::new_node(&mut c.nodes, node::AST_CALL);
+        node::set_a(&mut c.nodes, length_call, length_method);
+        let mut initial = length_call;
+        if (extra > 0) {
+            let extra_node = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+            node::set_ival(&mut c.nodes, extra_node, extra);
+            let sum = node::new_node(&mut c.nodes, node::AST_BINARY);
+            node::set_sval(&mut c.nodes, sum, "+");
+            node::set_a(&mut c.nodes, sum, length_call);
+            node::set_b(&mut c.nodes, sum, extra_node);
+            initial = sum;
+        }
+        let mut count_name = str::String::make();
+        count_name.push("$format_width_");
+        count_name.push_i64(h as i64);
+        let count = node::new_node(&mut c.nodes, node::AST_LET);
+        node::set_sval(&mut c.nodes, count, count_name.as_str());
+        node::set_ival(&mut c.nodes, count, 1);
+        node::set_b(&mut c.nodes, count, initial);
+        node::push_kid(&mut c.nodes, block, count);
+
+        if (split_sign) {
+            let sign_path = node::new_node(&mut c.nodes, node::AST_PATH);
+            node::set_sval(&mut c.nodes, sign_path, "fmt_integer::sign");
+            let sign_call = node::new_node(&mut c.nodes, node::AST_CALL);
+            node::set_a(&mut c.nodes, sign_call, sign_path);
+            node::push_kid(&mut c.nodes, sign_call,
+                           format_view_expr(c, name.as_str(), false));
+            node::push_kid(&mut c.nodes, block,
+                           format_expr_stmt(c, format_sink_call(c, n, "write_str", sign_call)));
+        }
+        let count_read = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, count_read, count_name.as_str());
+        let limit = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, limit, width);
+        let cond = node::new_node(&mut c.nodes, node::AST_BINARY);
+        node::set_sval(&mut c.nodes, cond, "<");
+        node::set_a(&mut c.nodes, cond, count_read);
+        node::set_b(&mut c.nodes, cond, limit);
+        let mut fill: i64 = 32;
+        if (zero) { fill = 48; }
+        let pad = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, pad, fill);
+        let byte_call = format_sink_call(c, n, "write_byte", pad);
+        let byte_stmt = format_expr_stmt(c, byte_call);
+        let count_place = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, count_place, count_name.as_str());
+        let one = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, one, 1);
+        let increment = node::new_node(&mut c.nodes, node::AST_ASSIGN);
+        node::set_sval(&mut c.nodes, increment, "+=");
+        node::set_a(&mut c.nodes, increment, count_place);
+        node::set_b(&mut c.nodes, increment, one);
+        let loop_body = node::new_node(&mut c.nodes, node::AST_BLOCK);
+        node::push_kid(&mut c.nodes, loop_body, byte_stmt);
+        node::push_kid(&mut c.nodes, loop_body, increment);
+        let loop = node::new_node(&mut c.nodes, node::AST_WHILE);
+        node::set_a(&mut c.nodes, loop, cond);
+        node::set_b(&mut c.nodes, loop, loop_body);
+        node::push_kid(&mut c.nodes, block, loop);
+    }
+    let mut final_view = format_view_expr(c, name.as_str(), false);
+    if (split_sign) {
+        let mag_path = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, mag_path, "fmt_integer::magnitude_view");
+        let mag_call = node::new_node(&mut c.nodes, node::AST_CALL);
+        node::set_a(&mut c.nodes, mag_call, mag_path);
+        node::push_kid(&mut c.nodes, mag_call, final_view);
+        final_view = mag_call;
+    }
+    let write = format_sink_call(c, n, "write_str", final_view);
+    node::push_kid(&mut c.nodes, block, format_expr_stmt(c, write));
+    if (extra > 0) {
+        let mut extra_name = str::String::make();
+        extra_name.push("$format_extra_");
+        extra_name.push_i64(h as i64);
+        let start_count = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, start_count, 0);
+        let extra_let = node::new_node(&mut c.nodes, node::AST_LET);
+        node::set_sval(&mut c.nodes, extra_let, extra_name.as_str());
+        node::set_ival(&mut c.nodes, extra_let, 1);
+        node::set_b(&mut c.nodes, extra_let, start_count);
+        node::push_kid(&mut c.nodes, block, extra_let);
+        let count_read = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, count_read, extra_name.as_str());
+        let limit = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, limit, extra);
+        let cond = node::new_node(&mut c.nodes, node::AST_BINARY);
+        node::set_sval(&mut c.nodes, cond, "<");
+        node::set_a(&mut c.nodes, cond, count_read);
+        node::set_b(&mut c.nodes, cond, limit);
+        let pad = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, pad, 48);
+        let byte_call = format_sink_call(c, n, "write_byte", pad);
+        let byte_stmt = format_expr_stmt(c, byte_call);
+        let count_place = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, count_place, extra_name.as_str());
+        let one = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, one, 1);
+        let increment = node::new_node(&mut c.nodes, node::AST_ASSIGN);
+        node::set_sval(&mut c.nodes, increment, "+=");
+        node::set_a(&mut c.nodes, increment, count_place);
+        node::set_b(&mut c.nodes, increment, one);
+        let loop_body = node::new_node(&mut c.nodes, node::AST_BLOCK);
+        node::push_kid(&mut c.nodes, loop_body, byte_stmt);
+        node::push_kid(&mut c.nodes, loop_body, increment);
+        let loop = node::new_node(&mut c.nodes, node::AST_WHILE);
+        node::set_a(&mut c.nodes, loop, cond);
+        node::set_b(&mut c.nodes, loop, loop_body);
+        node::push_kid(&mut c.nodes, block, loop);
+    }
+    let mut lowered = node::get(&c.nodes, h);
+    lowered.kind = node::AST_MACRO_EXPAND;
+    lowered.a = block;
+    lowered.ival = 1;
+    lowered.sfx = "";
+    lowered.kids = vec::Vec<i32>::make();
+    node::put(&mut c.nodes, h, lowered);
+    let expansion = node::get(&c.nodes, h);
+    return check_macro_expand(c, h, &expansion);
+}
+
+fn format_field_access(c: &mut Checker, base: i32, field: &str) -> i32 {
+    let acc = node::new_node(&mut c.nodes, node::AST_FIELD_ACC);
+    node::set_a(&mut c.nodes, acc, base);
+    node::set_sval(&mut c.nodes, acc, field);
+    return acc;
+}
+
+fn format_sink_write(c: &mut Checker, sink: i32, value: i32) -> i32 {
+    let method = format_field_access(c, sink, "write_str");
+    let call = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, call, method);
+    node::push_kid(&mut c.nodes, call, value);
+    let stmt = node::new_node(&mut c.nodes, node::AST_EXPR_STMT);
+    node::set_a(&mut c.nodes, stmt, call);
+    return stmt;
+}
+
+fn format_utf8_guard(c: &mut Checker, text_name: &str) -> i32 {
+    let text = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, text, text_name);
+    let valid_path = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, valid_path, "fmt_debug::valid");
+    let validation = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, validation, valid_path);
+    node::push_kid(&mut c.nodes, validation, text);
+    let invalid = node::new_node(&mut c.nodes, node::AST_UNARY);
+    node::set_sval(&mut c.nodes, invalid, "!");
+    node::set_a(&mut c.nodes, invalid, validation);
+    let trap_path = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, trap_path, "trap");
+    let trap_message = node::new_node(&mut c.nodes, node::AST_STRING_LIT);
+    node::set_sval(&mut c.nodes, trap_message, "invalid UTF-8 in formatted string");
+    let trap_call = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, trap_call, trap_path);
+    node::push_kid(&mut c.nodes, trap_call, trap_message);
+    let trap_stmt = node::new_node(&mut c.nodes, node::AST_EXPR_STMT);
+    node::set_a(&mut c.nodes, trap_stmt, trap_call);
+    let trap_block = node::new_node(&mut c.nodes, node::AST_BLOCK);
+    node::push_kid(&mut c.nodes, trap_block, trap_stmt);
+    let guard = node::new_node(&mut c.nodes, node::AST_IF);
+    node::set_a(&mut c.nodes, guard, invalid);
+    node::set_b(&mut c.nodes, guard, trap_block);
+    return guard;
+}
+
+// `{?}` emits a quoted, escaped view of the original string. Stream each
+// validated Unicode segment to the sink without allocating a second string.
+fn lower_format_string_debug(c: &mut Checker, h: i32, n: &node::Node,
+                             operand: i32) -> i32 {
+    let mut at_name = str::String::make();
+    at_name.push("$format_text_at_");
+    at_name.push_i64(h as i64);
+    let mut part_name = str::String::make();
+    part_name.push("$format_text_part_");
+    part_name.push_i64(h as i64);
+    let mut text_name = str::String::make();
+    text_name.push("$format_text_");
+    text_name.push_i64(h as i64);
+    let sink = node::get(&c.nodes, n.a).a;
+    let block = node::new_node(&mut c.nodes, node::AST_BLOCK);
+
+    let text_holder = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, text_holder, text_name.as_str());
+    let text_source = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, text_source, node::get(&c.nodes, operand).sval);
+    let text_binding = node::new_node(&mut c.nodes, node::AST_LET);
+    node::set_sval(&mut c.nodes, text_binding, text_name.as_str());
+    node::set_b(&mut c.nodes, text_binding, text_source);
+    node::push_kid(&mut c.nodes, block, text_binding);
+    // Validate before emitting an opening quote, so a trap leaves no output.
+    node::push_kid(&mut c.nodes, block, format_utf8_guard(c, text_name.as_str()));
+    let quote = node::new_node(&mut c.nodes, node::AST_STRING_LIT);
+    node::set_sval(&mut c.nodes, quote, "\"");
+    node::push_kid(&mut c.nodes, block, format_sink_write(c, sink, quote));
+
+    let usize_type = node::new_node(&mut c.nodes, node::AST_TYPE_NAME);
+    node::set_sval(&mut c.nodes, usize_type, "usize");
+    let zero = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+    node::set_ival(&mut c.nodes, zero, 0);
+    let at_binding = node::new_node(&mut c.nodes, node::AST_LET);
+    node::set_sval(&mut c.nodes, at_binding, at_name.as_str());
+    node::set_ival(&mut c.nodes, at_binding, 1);
+    node::set_a(&mut c.nodes, at_binding, usize_type);
+    node::set_b(&mut c.nodes, at_binding, zero);
+    node::push_kid(&mut c.nodes, block, at_binding);
+
+    let len_method = format_field_access(c, text_holder, "len");
+    let len_call = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, len_call, len_method);
+    let at_cond = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, at_cond, at_name.as_str());
+    let cond = node::new_node(&mut c.nodes, node::AST_BINARY);
+    node::set_sval(&mut c.nodes, cond, "<");
+    node::set_a(&mut c.nodes, cond, at_cond);
+    node::set_b(&mut c.nodes, cond, len_call);
+
+    let body = node::new_node(&mut c.nodes, node::AST_BLOCK);
+    let segment_path = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, segment_path, "fmt_debug::segment");
+    let segment = node::new_node(&mut c.nodes, node::AST_CALL);
+    node::set_a(&mut c.nodes, segment, segment_path);
+    let segment_text = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, segment_text, text_name.as_str());
+    let at_arg = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, at_arg, at_name.as_str());
+    node::push_kid(&mut c.nodes, segment, segment_text);
+    node::push_kid(&mut c.nodes, segment, at_arg);
+    let part_binding = node::new_node(&mut c.nodes, node::AST_LET);
+    node::set_sval(&mut c.nodes, part_binding, part_name.as_str());
+    node::set_b(&mut c.nodes, part_binding, segment);
+    node::push_kid(&mut c.nodes, body, part_binding);
+
+    let part_for_write = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, part_for_write, part_name.as_str());
+    let escaped = format_field_access(c, part_for_write, "text");
+    node::push_kid(&mut c.nodes, body, format_sink_write(c, sink, escaped));
+    let part_for_next = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, part_for_next, part_name.as_str());
+    let next = format_field_access(c, part_for_next, "next");
+    let at_place = node::new_node(&mut c.nodes, node::AST_PATH);
+    node::set_sval(&mut c.nodes, at_place, at_name.as_str());
+    let advance = node::new_node(&mut c.nodes, node::AST_ASSIGN);
+    node::set_sval(&mut c.nodes, advance, "=");
+    node::set_a(&mut c.nodes, advance, at_place);
+    node::set_b(&mut c.nodes, advance, next);
+    node::push_kid(&mut c.nodes, body, advance);
+
+    let loop_node = node::new_node(&mut c.nodes, node::AST_WHILE);
+    node::set_a(&mut c.nodes, loop_node, cond);
+    node::set_b(&mut c.nodes, loop_node, body);
+    node::push_kid(&mut c.nodes, block, loop_node);
+    let closing = node::new_node(&mut c.nodes, node::AST_STRING_LIT);
+    node::set_sval(&mut c.nodes, closing, "\"");
+    node::push_kid(&mut c.nodes, block, format_sink_write(c, sink, closing));
+
+    let mut lowered = node::get(&c.nodes, h);
+    lowered.kind = node::AST_MACRO_EXPAND;
+    lowered.a = block;
+    lowered.ival = 1;
+    lowered.sfx = "";
+    lowered.kids = vec::Vec<i32>::make();
+    node::put(&mut c.nodes, h, lowered);
+    let expansion = node::get(&c.nodes, h);
+    return check_macro_expand(c, h, &expansion);
+}
+
+// Resolve a generated display operation after both captures have types.
+// The resulting call is ordinary AST for borrow checking and codegen.
+fn check_format_field(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
+    let callee = node::get(&c.nodes, n.a);
+    let operand = *n.kids.get(0);
+    let mut ty = check_expr(c, operand);
+    if (ty == types::TY_INVALID) { return ty; }
+    if (ty == types::TY_UINT_LIT) {
+        stamp_lits(c, operand, types::TY_I32);
+        ty = types::TY_I32;
+    }
+    if (ty == types::TY_FLOAT_LIT) {
+        stamp_lits(c, operand, types::TY_F64);
+        ty = types::TY_F64;
+    }
+    let zero = (n.ival % 2) != 0;
+    let packed = n.ival / 2;
+    let style = packed % 4;
+    let width = packed / 4 - 1;
+    if (types::is_float(ty) && (style == 0 || style == 1)) {
+        return lower_format_float(c, h, n, operand, ty, width, callee.ival, zero);
+    }
+    if (types::is_integer(ty) && callee.ival == -1
+        && (style == 0 || style == 1 || style == 2 || style == 3)) {
+        return lower_format_integer(c, h, n, operand, ty, style, width, -1, zero);
+    }
+    if (ty == types::TY_CHAR && (style == 0 || style == 1) && callee.ival == -1) {
+        return lower_format_integer(c, h, n, operand, ty, style, width, -1, zero);
+    }
+    if (ty == types::TY_BOOL && callee.ival == -1
+        && (style == 0 || style == 1)) {
+        return lower_format_integer(c, h, n, operand, ty, style, width, -1, zero);
+    }
+    if (types::type_kind(&c.types, ty) == types::CTY_STRREF
+        && style == 0 && (n.ival != 0 || callee.ival != -1)) {
+        return lower_format_integer(c, h, n, operand, ty, style,
+                                    width, callee.ival, zero);
+    }
+    if (types::type_kind(&c.types, ty) == types::CTY_STRREF
+        && packed == 1 && callee.ival == -1) {
+        return lower_format_string_debug(c, h, n, operand);
+    }
+    let is_custom = types::is_struct(&c.types, deref_all(&*c, ty))
+        || types::is_enum(&c.types, deref_all(&*c, ty));
+    let has_spec = n.ival != 0 || callee.ival != -1;
+    if (is_custom && has_spec) {
+        let method = find_method(c, deref_all(&*c, ty), "show_spec");
+        if (method < 0) {
+            err_fmt(c, operand, "this type does not support format specifications",
+                    "Add a `show_spec` method or use `{}` with `show`.");
+            return types::TY_INVALID;
+        }
+        let sink_ty = check_expr(c, callee.a);
+        let mut place = callee.a;
+        if (types::type_kind(&c.types, sink_ty) == types::CTY_MUTREF) {
+            place = node::new_node(&mut c.nodes, node::AST_DEREF);
+            node::set_a(&mut c.nodes, place, callee.a);
+        }
+        let borrow = node::new_node(&mut c.nodes, node::AST_BORROW);
+        node::set_ival(&mut c.nodes, borrow, 1);
+        node::set_a(&mut c.nodes, borrow, place);
+        let helper = node::new_node(&mut c.nodes, node::AST_PATH);
+        node::set_sval(&mut c.nodes, helper, "fmt::make_spec");
+        let spec_call = node::new_node(&mut c.nodes, node::AST_CALL);
+        node::set_a(&mut c.nodes, spec_call, helper);
+        let width_node = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, width_node, width);
+        let precision_node = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, precision_node, callee.ival);
+        let spec_style = node::new_node(&mut c.nodes, node::AST_INT_LIT);
+        node::set_ival(&mut c.nodes, spec_style, style);
+        let spec_zero = node::new_node(&mut c.nodes, node::AST_BOOL_LIT);
+        node::set_ival(&mut c.nodes, spec_zero, 0);
+        if (zero) { node::set_ival(&mut c.nodes, spec_zero, 1); }
+        node::push_kid(&mut c.nodes, spec_call, width_node);
+        node::push_kid(&mut c.nodes, spec_call, precision_node);
+        node::push_kid(&mut c.nodes, spec_call, spec_style);
+        node::push_kid(&mut c.nodes, spec_call, spec_zero);
+        node::set_a(&mut c.nodes, n.a, operand);
+        node::set_sval(&mut c.nodes, n.a, "show_spec");
+        let mut lowered = node::get(&c.nodes, h);
+        lowered.sfx = "";
+        lowered.ival = 0;
+        lowered.kids.set(0, borrow);
+        lowered.kids.push(spec_call);
+        node::put(&mut c.nodes, h, lowered);
+        let plain = node::get(&c.nodes, h);
+        return check_call(c, h, &plain);
+    }
+    // TODO: Dispatch parsed specifications to the library format helpers.
+    // Never silently ignore a specification while that lowering is incomplete.
+    if (packed != 0 || callee.ival != -1) {
+        err_fmt(c, operand, "format specifier is not supported yet",
+                "Use a supported specifier for this type, or add a `show_spec` method.");
+        return types::TY_INVALID;
+    }
+    if (types::type_kind(&c.types, ty) == types::CTY_STRREF) {
+        node::set_sfx(&mut c.nodes, h, "");
+        let plain = node::get(&c.nodes, h);
+        return check_call(c, h, &plain);
+    }
+    let method = find_method(c, deref_all(&*c, ty), "show");
+    if (method < 0) {
+        err_fmt(c, operand, "this type cannot be displayed",
+                "Use a supported primitive or add a compatible `show` method.");
+        return types::TY_INVALID;
+    }
+    let sink_ty = check_expr(c, callee.a);
+    let mut place = callee.a;
+    if (types::type_kind(&c.types, sink_ty) == types::CTY_MUTREF) {
+        place = node::new_node(&mut c.nodes, node::AST_DEREF);
+        node::set_a(&mut c.nodes, place, callee.a);
+    }
+    let borrow = node::new_node(&mut c.nodes, node::AST_BORROW);
+    node::set_ival(&mut c.nodes, borrow, 1);
+    node::set_a(&mut c.nodes, borrow, place);
+    node::set_a(&mut c.nodes, n.a, operand);
+    node::set_sval(&mut c.nodes, n.a, "show");
+    let mut lowered = node::get(&c.nodes, h);
+    lowered.sfx = "";
+    lowered.kids.set(0, borrow);
+    node::put(&mut c.nodes, h, lowered);
+    let plain = node::get(&c.nodes, h);
+    return check_call(c, h, &plain);
+}
+
 fn check_call(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
+    if (n.sfx == "format-field") { return check_format_field(c, h, n); }
     // Explicit generic call: parser put the name in sval and args in kids.
     if (n.a < 0) { return generic_call(c, h, n); }
     let callee = node::get(&c.nodes, n.a);
@@ -5245,6 +5871,20 @@ fn check_stmt(c: &mut Checker, h: i32) {
                 mismatch(c, h, ty, node::get(&c.nodes, n.b).ty, "`let` initializer");
             }
             stamp_lits(c, n.b, ty);
+            if (n.sfx == "format-capture" && ty > 0 && !is_copy(&*c, ty)) {
+                let init = node::get(&c.nodes, n.b);
+                // Owning rvalues live in their capture slot; only existing
+                // places need a borrow to avoid moving the caller's value.
+                if (init.kind == node::AST_PATH || init.kind == node::AST_FIELD_ACC
+                    || init.kind == node::AST_INDEX || init.kind == node::AST_DEREF) {
+                    let borrow = node::new_node(&mut c.nodes, node::AST_BORROW);
+                    node::set_a(&mut c.nodes, borrow, n.b);
+                    ty = types::new_type(&mut c.types, types::CTY_REF,
+                        concat3("&", types::tname(&c.types, ty), ""), ty, 0);
+                    set_ty(c, borrow, ty);
+                    node::set_b(&mut c.nodes, h, borrow);
+                }
+            }
         }
         if (ty == 0) {
             ty = types::TY_I32;

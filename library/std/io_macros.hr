@@ -1,0 +1,22 @@
+// TODO: Merge into io.hr when the bootstrap transition is complete.
+import "io.hr";
+import "../core/fmt.hr";
+import "../core/fmt_integer.hr";
+import "../core/fmt_float.hr";
+import "../core/fmt_debug.hr";
+
+export macro print(fmt: code, args: code...) {
+    #__format_into(io::stdout(), fmt, args...);
+}
+
+export macro println(fmt: code, args: code...) {
+    #__format_into(true, io::stdout(), fmt, args...);
+}
+
+export macro eprint(fmt: code, args: code...) {
+    #__format_into(io::stderr(), fmt, args...);
+}
+
+export macro eprintln(fmt: code, args: code...) {
+    #__format_into(true, io::stderr(), fmt, args...);
+}

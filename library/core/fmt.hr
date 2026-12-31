@@ -14,6 +14,107 @@
 // (§16.1 rule 3).
 import "str.hr";
 
+// Formatting metadata; this does not own a buffer or depend on a sink.
+export copy enum FmtStyle {
+    Default,
+    Debug,
+    Hex,
+    UpperHex,
+}
+
+// Maybe<T> is not declared copy, even when T is copy.
+export struct FmtSpec {
+    width: usize;
+    precision: Maybe<usize>;
+    style: FmtStyle;
+    zero: bool;
+}
+
+// Construct a specification from the intrinsic's checked compile-time values.
+export fn make_spec(width: i32, precision: i32, style: i32, zero: bool) -> FmtSpec {
+    let mut p: Maybe<usize> = Empty;
+    if (precision >= 0) { p = Has(precision as usize); }
+    let mut mode = FmtStyle::Default;
+    if (style == 1) { mode = FmtStyle::Debug; }
+    if (style == 2) { mode = FmtStyle::Hex; }
+    if (style == 3) { mode = FmtStyle::UpperHex; }
+    let mut w: usize = 0;
+    if (width > 0) { w = width as usize; }
+    return FmtSpec { .width = w, .precision = p, .style = mode, .zero = zero };
+}
+
+// Write unsigned digits right-aligned in the caller's buffer; return their
+// starting offset. A 20-byte buffer covers every u64 in decimal or hex.
+export fn unsigned_digits(out: &mut [u8], value: u64, style: FmtStyle) -> usize {
+    let mut base: u64 = 10;
+    let mut letters: u8 = 97;
+    switch (style) {
+        case Hex: { base = 16; }
+        case UpperHex: { base = 16; letters = 65; }
+        default: {}
+    }
+    let mut n = value;
+    let mut at = out.len();
+    while (n != 0 || at == out.len()) {
+        assert(at > 0, "integer formatting buffer too small");
+        at -= 1;
+        let digit = (n % base) as u8;
+        if (digit < 10u8) { out[at] = 48u8 + digit; }
+        else { out[at] = letters + (digit - 10u8); }
+        n /= base;
+    }
+    return at;
+}
+
+// Write a signed magnitude, including its sign, into the supplied buffer.
+// Twenty bytes suffice for every i64 in decimal or hexadecimal.
+export fn signed_digits(out: &mut [u8], value: i64, style: FmtStyle) -> usize {
+    let negative = value < 0;
+    let mut magnitude: u64 = 0;
+    if (negative) {
+        // Negating i64::MIN directly would overflow.
+        magnitude = (-(value + 1)) as u64 + 1u64;
+    } else {
+        magnitude = value as u64;
+    }
+    let mut start = unsigned_digits(out, magnitude, style);
+    if (negative) {
+        assert(start > 0, "integer formatting buffer too small");
+        start -= 1;
+        out[start] = 45u8;
+    }
+    return start;
+}
+
+// TODO: Stream padding directly to the sink instead of allocating text.
+export fn unsigned_text(value: u64, style: i32, width: i32, negative: bool) -> str::String {
+    let mut mode = FmtStyle::Default;
+    if (style == 2) { mode = FmtStyle::Hex; }
+    if (style == 3) { mode = FmtStyle::UpperHex; }
+    let mut digits: [u8; 20] = [0u8; 20];
+    let start = unsigned_digits(&mut digits[..], value, mode);
+    let mut out = str::String::make();
+    let mut size = (digits.len() - start) as i32;
+    if (negative) { size += 1; }
+    while (size < width) { out.write_byte(32u8); size += 1; }
+    if (negative) { out.write_byte(45u8); }
+    for (i : start..digits.len()) { out.write_byte(digits[i]); }
+    return out;
+}
+
+export fn signed_text(value: i64, style: i32, width: i32) -> str::String {
+    let mut mode = FmtStyle::Default;
+    if (style == 2) { mode = FmtStyle::Hex; }
+    if (style == 3) { mode = FmtStyle::UpperHex; }
+    let mut digits: [u8; 20] = [0u8; 20];
+    let start = signed_digits(&mut digits[..], value, mode);
+    let mut out = str::String::make();
+    let mut size = (digits.len() - start) as i32;
+    while (size < width) { out.write_byte(32u8); size += 1; }
+    for (i : start..digits.len()) { out.write_byte(digits[i]); }
+    return out;
+}
+
 // Severities (§16.4). STOP stops the build, WARN only under --strict, and
 // HINT never does. The compiler sets these; this module renders them.
 copy enum Severity {

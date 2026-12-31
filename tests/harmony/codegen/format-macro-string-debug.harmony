@@ -1,0 +1,15 @@
+// EXPECT: 0
+import "../../../library/alloc/string.hr";
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+fn make_text() -> &str { return "a\"\\\n\u{1}\u{7f}é€🦀"; }
+
+fn main() -> i32 {
+    let mut out = str::String::make();
+    #fmt_macros::write(&mut out, "|{?}|{?}|{?}|", "", "plain", make_text());
+    if (out.as_str() != "|\"\"|\"plain\"|\"a\\\"\\\\\\n\\u{1}\\u{7f}é€🦀\"|") { return 1; }
+    let text = #string::format("{?}", "a\u{0}\té");
+    if (text.as_str() != "\"a\\0\\té\"") { return 2; }
+    return 0;
+}

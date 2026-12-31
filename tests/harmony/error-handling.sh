@@ -25,15 +25,17 @@ run_case() {
     local src="$1"
     local name
     name="$(basename "$src" .harmony)"
-    local want
+    local want flags
     want="$(sed -n 's|^// WANT: *||p' "$src" | head -1)"
+    flags="$(sed -n 's|^// FLAGS: *||p' "$src" | head -1)"
 
     # v1 lifts its 5-stop display cap with --all; the legacy compiler already
     # prints every stop by default.
+    # shellcheck disable=SC2086
     if [ "$V1_LANE" -eq 1 ]; then
-        "$HB" check --all "$src" >"$TMP/out" 2>&1
+        "$HB" $flags check --all "$src" >"$TMP/out" 2>&1
     else
-        "$HB" check "$src" >"$TMP/out" 2>&1
+        "$HB" $flags check "$src" >"$TMP/out" 2>&1
     fi
     local rc=$?
     if [ "$rc" -ge 128 ]; then

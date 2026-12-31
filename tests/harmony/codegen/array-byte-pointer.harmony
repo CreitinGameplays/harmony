@@ -1,0 +1,9 @@
+// EXPECT: 0
+fn main() -> i32 {
+    let bytes: [u8; 2] = [65u8, 66u8];
+    unchecked("the array remains live and contains only ASCII") {
+        let text = str::from_parts((&bytes[0]) as raw u8, 2);
+        if (text != "AB") { return 1; }
+    }
+    return 0;
+}

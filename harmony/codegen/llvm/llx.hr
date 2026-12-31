@@ -3088,8 +3088,11 @@ fn expr_borrow(e: &mut context::Emitter, h: i32) -> &str {
         e.expr_ty = ty;
         return slot;
     }
+    // Address calculation may evaluate an index and change expr_ty; the
+    // resulting value is still a reference, not the index's integer type.
+    let addr = place_addr(e, n.a);
     e.expr_ty = ty;
-    return place_addr(e, n.a);
+    return addr;
 }
 
 fn expr_raw(e: &mut context::Emitter, h: i32) -> &str {
@@ -3253,6 +3256,9 @@ fn expr_cast(e: &mut context::Emitter, h: i32) -> &str {
     }
     if (context::is_float_ty(from) && context::is_float_ty(to)) {
         return fp_convert(e, v, from, to, true);
+    }
+    if (context::is_float_ty(from) && context::is_integer_or_char(to)) {
+        return fp_convert(e, v, from, to, false);
     }
     if (types::is_ptr(&e.c.types, from) && types::is_integer(to)) {
         let r = context::new_reg(e);

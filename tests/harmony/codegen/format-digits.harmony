@@ -1,0 +1,49 @@
+// EXPECT: 0
+import "../../../library/core/fmt.hr";
+
+fn main() -> i32 {
+    let mut digits: [u8; 20] = [0u8; 20];
+    let zero = fmt::unsigned_digits(&mut digits[..], 0u64, fmt::FmtStyle::Default);
+    if (zero != 19 || digits[zero] != 48) { return 1; }
+    let hex = fmt::unsigned_digits(&mut digits[..], 175u64, fmt::FmtStyle::UpperHex);
+    if (hex != 18 || digits[hex] != 65 || digits[19] != 70) { return 2; }
+    let lower = fmt::unsigned_digits(&mut digits[..], 175u64, fmt::FmtStyle::Hex);
+    if (lower != 18 || digits[lower] != 97 || digits[19] != 102) { return 3; }
+    let max = fmt::unsigned_digits(&mut digits[..], 18446744073709551615u64,
+                                   fmt::FmtStyle::Default);
+    let expected = "18446744073709551615".as_bytes();
+    if (max != 0) { return 4; }
+    for (i : 0..expected.len()) {
+        if (digits[i] != expected[i]) { return 5; }
+    }
+    let min = fmt::signed_digits(&mut digits[..], -9223372036854775807i64 - 1i64,
+                                 fmt::FmtStyle::Default);
+    let min_text = "-9223372036854775808".as_bytes();
+    if (min != 0) { return 6; }
+    for (i : 0..min_text.len()) {
+        if (digits[i] != min_text[i]) { return 7; }
+    }
+    let neg_hex = fmt::signed_digits(&mut digits[..], -175i64, fmt::FmtStyle::UpperHex);
+    let hex_text = "-AF".as_bytes();
+    if (neg_hex != 17) { return 8; }
+    for (i : 0..hex_text.len()) {
+        if (digits[neg_hex + i] != hex_text[i]) { return 9; }
+    }
+    let signed_zero = fmt::signed_digits(&mut digits[..], 0i64, fmt::FmtStyle::Default);
+    if (signed_zero != 19 || digits[signed_zero] != 48) { return 10; }
+    let signed_max = fmt::signed_digits(&mut digits[..], 9223372036854775807i64,
+                                        fmt::FmtStyle::Default);
+    let max_text = "9223372036854775807".as_bytes();
+    if (signed_max != 1) { return 11; }
+    for (i : 0..max_text.len()) {
+        if (digits[signed_max + i] != max_text[i]) { return 12; }
+    }
+    let min_hex = fmt::signed_digits(&mut digits[..], -9223372036854775807i64 - 1i64,
+                                     fmt::FmtStyle::Hex);
+    let min_hex_text = "-8000000000000000".as_bytes();
+    if (min_hex != 3) { return 13; }
+    for (i : 0..min_hex_text.len()) {
+        if (digits[min_hex + i] != min_hex_text[i]) { return 14; }
+    }
+    return 0;
+}

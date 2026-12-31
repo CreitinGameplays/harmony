@@ -586,9 +586,11 @@ fn merge(nodes: &mut node::Nodes, infos: &vec::Vec<ModuleInfo>,
     return prog;
 }
 
-// The entry point. `root_path` is the module named on the "command line".
-export fn load(nodes: &mut node::Nodes, arena: &mut mem::Arena,
-               modules: &vec::Vec<Module>, root_path: &str) -> Loaded {
+// `prelude_paths` names modules merged implicitly after the root's own import
+// graph (the prelude macro modules). Duplicate paths are skipped by `expand`.
+export fn load_with_prelude(nodes: &mut node::Nodes, arena: &mut mem::Arena,
+                            modules: &vec::Vec<Module>, root_path: &str,
+                            prelude_paths: &vec::Vec<str::String>) -> Loaded {
     let l = Loaded {
         .program = -1,
         .modules = vec::Vec<ModuleInfo>::make(),
@@ -610,7 +612,33 @@ export fn load(nodes: &mut node::Nodes, arena: &mut mem::Arena,
     let mut l2 = l;
     expand(nodes, arena, modules, &mut l2.modules, &mut chain,
            root_idx as usize, &mut l2.diags);
+    let mut pi: usize = 0;
+    while (pi < prelude_paths.len()) {
+        let ppath = prelude_paths.get(pi).as_str();
+        let mut k: usize = 0;
+        let mut found: i32 = -1;
+        while (k < modules.len()) {
+            if (modules.get(k).path == ppath) { found = k as i32; break; }
+            k += 1;
+        }
+        if (found < 0) {
+            load_error(&mut l2.diags, "NAME-04", "unknown module",
+                       "An imported file was not found.");
+        } else {
+            expand(nodes, arena, modules, &mut l2.modules, &mut chain,
+                   found as usize, &mut l2.diags);
+        }
+        pi += 1;
+    }
     if (l2.diags.len() > 0) { return l2; }
     l2.program = merge(nodes, &l2.modules, root_path);
     return l2;
+}
+
+// The entry point for explicit imports only. `root_path` is the module named
+// on the "command line".
+export fn load(nodes: &mut node::Nodes, arena: &mut mem::Arena,
+               modules: &vec::Vec<Module>, root_path: &str) -> Loaded {
+    let empty: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    return load_with_prelude(nodes, arena, modules, root_path, &empty);
 }

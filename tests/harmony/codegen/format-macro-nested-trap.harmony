@@ -1,0 +1,12 @@
+// EXPECT-TRAP: T-USER
+// EXPECT-STDOUT-B64: aW5uZXIK
+// An inner print/trap in an argument must not emit the outer message first.
+fn fail() -> i32 {
+    #print("inner\n");
+    trap("boom");
+    return 0;
+}
+
+fn main() {
+    #println("outer {} {}", fail(), 1);
+}

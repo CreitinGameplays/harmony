@@ -1,0 +1,15 @@
+// EXPECT: 0
+import "../../../library/alloc/string.hr";
+
+fn main() -> i32 {
+    let basic = #string::format("{?} {?} {?}", 'a', '\u{E9}', '\u{1F980}');
+    if (basic.as_str() != "'a' 'é' '🦀'") { return 1; }
+    let escapes = #string::format("{?} {?} {?} {?} {?} {?}",
+                                   '\u{0}', '\n', '\r', '\t', '\u{27}', '\u{5c}');
+    if (escapes.as_str() != "'\\0' '\\n' '\\r' '\\t' '\\'' '\\\\'") { return 2; }
+    let controls = #string::format("{?} {?} {?} {?}", '\u{1}', '\u{1F}', '\u{7F}', '\u{85}');
+    if (controls.as_str() != "'\\u{1}' '\\u{1f}' '\\u{7f}' '\\u{85}'") { return 3; }
+    let boundaries = #string::format("{?}|{?}|{?}", '\u{9F}', '\u{A0}', '\u{10FFFF}');
+    if (boundaries.as_str() != "'\\u{9f}'|'\u{A0}'|'\u{10FFFF}'") { return 4; }
+    return 0;
+}

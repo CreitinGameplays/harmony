@@ -1,0 +1,13 @@
+// WANT: FMT-01
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+struct Value {}
+methods Value {
+    fn show(&self, sink: &mut str::String) { sink.write_str("value"); }
+}
+
+fn main() {
+    let mut out = str::String::make();
+    #fmt_macros::write(&mut out, "{?}", Value {});
+}

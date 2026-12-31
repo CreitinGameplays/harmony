@@ -1,0 +1,100 @@
+// Allocation-free building blocks for quoted structural debug strings.
+// The caller writes the opening and closing `"` and feeds each returned
+// segment to its sink before advancing to next. No sink or allocator is used.
+export copy struct DebugSegment {
+    text: &str;
+    next: usize;
+    valid: bool;
+}
+
+// ASCII controls use the same spelling as character debug formatting.
+fn control_escape(c: u8) -> &str {
+    if (c == 0u8) { return "\\0"; }
+    if (c == 9u8) { return "\\t"; }
+    if (c == 10u8) { return "\\n"; }
+    if (c == 13u8) { return "\\r"; }
+    switch (c) {
+        case 1: { return "\\u{1}"; }
+        case 2: { return "\\u{2}"; }
+        case 3: { return "\\u{3}"; }
+        case 4: { return "\\u{4}"; }
+        case 5: { return "\\u{5}"; }
+        case 6: { return "\\u{6}"; }
+        case 7: { return "\\u{7}"; }
+        case 8: { return "\\u{8}"; }
+        case 11: { return "\\u{b}"; }
+        case 12: { return "\\u{c}"; }
+        case 14: { return "\\u{e}"; }
+        case 15: { return "\\u{f}"; }
+        case 16: { return "\\u{10}"; }
+        case 17: { return "\\u{11}"; }
+        case 18: { return "\\u{12}"; }
+        case 19: { return "\\u{13}"; }
+        case 20: { return "\\u{14}"; }
+        case 21: { return "\\u{15}"; }
+        case 22: { return "\\u{16}"; }
+        case 23: { return "\\u{17}"; }
+        case 24: { return "\\u{18}"; }
+        case 25: { return "\\u{19}"; }
+        case 26: { return "\\u{1a}"; }
+        case 27: { return "\\u{1b}"; }
+        case 28: { return "\\u{1c}"; }
+        case 29: { return "\\u{1d}"; }
+        case 30: { return "\\u{1e}"; }
+        case 31: { return "\\u{1f}"; }
+        case 127: { return "\\u{7f}"; }
+        default: { return ""; }
+    }
+}
+
+// Returns valid=false, an empty segment and unchanged offset for end of input,
+// out-of-bounds offsets, continuation-byte offsets, or malformed UTF-8.
+// End is distinguished by offset == text.len(). Each call validates the
+// current scalar only; iterate from zero to validate an entire input.
+// Non-ASCII scalars, including C1 controls, are preserved verbatim.
+export fn segment(text: &str, offset: usize) -> DebugSegment {
+    let bad = DebugSegment { .text = "", .next = offset, .valid = false };
+    let bytes = text.as_bytes();
+    if (offset >= bytes.len()) { return bad; }
+    let first = bytes[offset];
+    if (first < 128u8) {
+        let mut escaped = "";
+        if (first == 34u8) { escaped = "\\\""; }
+        else if (first == 92u8) { escaped = "\\\\"; }
+        else if (first < 32u8 || first == 127u8) { escaped = control_escape(first); }
+        else { return DebugSegment { .text = &text[offset..offset + 1], .next = offset + 1, .valid = true }; }
+        return DebugSegment { .text = escaped, .next = offset + 1, .valid = true };
+    }
+    let mut width: usize = 0;
+    if (first >= 194u8 && first <= 223u8) { width = 2; }
+    else if (first >= 224u8 && first <= 239u8) { width = 3; }
+    else if (first >= 240u8 && first <= 244u8) { width = 4; }
+    else { return bad; }
+    // Subtraction avoids overflow for a hostile offset.
+    if (width > bytes.len() - offset) { return bad; }
+    let second = bytes[offset + 1];
+    if (second < 128u8 || second > 191u8) { return bad; }
+    if (first == 224u8 && second < 160u8) { return bad; }
+    if (first == 237u8 && second > 159u8) { return bad; }
+    if (first == 240u8 && second < 144u8) { return bad; }
+    if (first == 244u8 && second > 143u8) { return bad; }
+    let mut i: usize = 2;
+    while (i < width) {
+        let c = bytes[offset + i];
+        if (c < 128u8 || c > 191u8) { return bad; }
+        i += 1;
+    }
+    let end = offset + width;
+    return DebugSegment { .text = &text[offset..end], .next = end, .valid = true };
+}
+
+// Validate the whole string before a sink emits anything, including quotes.
+export fn valid(text: &str) -> bool {
+    let mut at: usize = 0;
+    while (at < text.len()) {
+        let part = segment(text, at);
+        if (!part.valid || part.next <= at) { return false; }
+        at = part.next;
+    }
+    return true;
+}

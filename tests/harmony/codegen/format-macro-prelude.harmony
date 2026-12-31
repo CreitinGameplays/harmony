@@ -1,0 +1,47 @@
+// EXPECT: 0
+// EXPECT-STDOUT-B64: b3V0IDEgIQo=
+// EXPECT-STDERR-B64: ZXJyIDIhCg==
+// Hosted programs expose all seven formatting macros without imports.
+struct Order {
+    log: str::String;
+    sinks: i32;
+}
+
+methods Order {
+    fn record(&mut self, text: &str) { self.log.write_str(text); }
+}
+
+fn arg(order: &mut Order, tag: &str) -> i32 {
+    order.record(tag);
+    return 7;
+}
+
+fn make_sink(order: &mut Order) -> str::String {
+    order.sinks += 1;
+    order.record("S");
+    return str::String::make();
+}
+
+fn main() -> i32 {
+    let text = #format("{:04}|{:.2}|{?}|{:x}", 42, 3.5, "a\nb", 255);
+    if (text.as_str() != "0042|3.50|\"a\\nb\"|ff") { return 1; }
+
+    let mut sink = str::String::make();
+    #write(&mut sink, "{}", 7);
+    #writeln(&mut sink, "!");
+    if (sink.as_str() != "7!\n") { return 2; }
+
+    // Both arguments run left to right before the side-effecting sink, and
+    // #writeln evaluates that sink expression exactly once.
+    let mut order = Order { .log = str::String::make(), .sinks = 0 };
+    #writeln(make_sink(&mut order), "{}{}", arg(&mut order, "a"),
+             arg(&mut order, "b"));
+    if (order.log.as_str() != "abS") { return 3; }
+    if (order.sinks != 1) { return 4; }
+
+    #print("out {} ", 1);
+    #println("!");
+    #eprint("err {}", 2);
+    #eprintln("!");
+    return 0;
+}

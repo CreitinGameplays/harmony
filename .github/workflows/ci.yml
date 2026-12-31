@@ -1,7 +1,7 @@
 # Harmony CI — build, test, package and publish a GitHub release.
 #
 # The canonical build is seed-only: `harmony` is rebuilt from the stage-0 seed
-# published on the stage0-v1 release and verified via bootstrap/seed/. The
+# published on the stage0-v2 release and verified via bootstrap/seed/. The
 # legacy c2x-seed/harmony-base toolchain
 # is archived on the `legacy/bootstrap` branch (tag `legacy/bootstrap-final`)
 # and has no lane in this workflow.
@@ -120,6 +120,9 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates curl git make gcc clang-21 llvm-21-dev liblld-21-dev fasm \
             python3 python-is-python3 file xxd
+          # The driver uses an absolute path for explicit IR optimization
+          # and --clang, bypassing the versioned toolchain on PATH.
+          ln -sfn /usr/bin/clang-21 /usr/bin/clang
           rm -rf /var/lib/apt/lists/*
           echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
           JOBS=$(nproc)

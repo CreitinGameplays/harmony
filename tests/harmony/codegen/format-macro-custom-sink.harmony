@@ -1,0 +1,20 @@
+// EXPECT: 0
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+struct Recorder { text: str::String; }
+
+methods Recorder {
+    fn write_str(&mut self, text: &str) { self.text.write_str(text); }
+    fn write_byte(&mut self, b: u8) { self.text.write_byte(b); }
+}
+
+fn main() -> i32 {
+    let mut recorder = Recorder { .text = str::String::make() };
+    #fmt_macros::write(&mut recorder, "debug {?} and {:4}", "a\"b\né", 42i32);
+    if (recorder.text.as_str() != "debug \"a\\\"b\\né\" and   42") { return 1; }
+    let mut with_newline = Recorder { .text = str::String::make() };
+    #fmt_macros::writeln(&mut with_newline, "{?}", "x");
+    if (with_newline.text.as_str() != "\"x\"\n") { return 2; }
+    return 0;
+}

@@ -1,0 +1,30 @@
+// EXPECT: 0
+import "../../../library/alloc/string.hr";
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+import "../../../library/std/io_macros.hr";
+
+fn main() -> i32 {
+    let min: i64 = -9223372036854775807i64 - 1i64;
+    let max: u64 = 18446744073709551615u64;
+    let mut out = str::String::make();
+    #fmt_macros::write(&mut out, "{} {:x} {:X} {}", min, -175i32, max, 0u8);
+    if (out.as_str() != "-9223372036854775808 -af FFFFFFFFFFFFFFFF 0") { return 1; }
+    let text = #string::format("{:x} {}", 255u32, 42i32);
+    if (text.as_str() != "ff 42") { return 2; }
+    let padded = #string::format("|{:5}|{:0}|{:4x}|{:3}|", -12i32, 0u8, 175u32, min);
+    if (padded.as_str() != "|  -12|0|  af|-9223372036854775808|") { return 3; }
+    let debug = #string::format("{?}:{?}:{?}", -42i32, true, false);
+    if (debug.as_str() != "-42:true:false") { return 4; }
+    let chars = #string::format("{}{}{}{}", 'A', '\u{E9}', '\u{20AC}', '\u{1F980}');
+    if (chars.as_str() != "Aé€🦀") { return 5; }
+    let char_pad = #string::format("|{:3}|{:1}|", '\u{1F980}', 'a');
+    if (char_pad.as_str() != "|  🦀|a|") { return 6; }
+    let flags = #string::format("{} {}", true, false);
+    if (flags.as_str() != "true false") { return 7; }
+    let wide = #string::format("|{:25}|", 9u8);
+    if (wide.as_str() != "|                        9|") { return 8; }
+    #io_macros::println("integer {:X}", 48879u32);
+    #io_macros::eprintln("integer {}", -12i32);
+    return 0;
+}

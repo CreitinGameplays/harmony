@@ -615,6 +615,12 @@ The R6 byte-diff found ten rewrite-only bugs, all fixed at the source:
   pack unrolling/spread, provenance for caller-origin
   `return`/`break`/`continue`, scoped body `return`, and the depth limit
   (`MACRO-03`/`MACRO-04`). `tests/harmony/macro.sh` covers the whole system.
+- [ ] **Library formatting macro cutover.** The staged intrinsic lowers
+  integer, character, boolean and text padding, UTF-8-safe text precision,
+  integer decimal/debug/hex, Unicode character display/debug and booleans through library
+  helpers, and custom format specs through `show_spec`. Complete other format types and
+  specifications, qualify a macro-capable seed, then migrate callers and
+  remove the legacy output backend. See `docs/format-macros-plan.md`.
 - [x] **N-dimensional arrays, views, and `NdVec`.** Brackets generalize to
   any rank with one contiguous row-major block: fixed `[T; d0, d1, ...]`,
   runtime-shaped `Heap<[T; _, ...]>` (dimension header + checked allocation),

@@ -1,0 +1,14 @@
+// EXPECT-TRAP: T-USER
+import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/str.hr";
+
+fn failing_value() -> char { trap("argument failed"); }
+
+fn make_sink() -> str::String {
+    print("sink evaluated");
+    return str::String::make();
+}
+
+fn main() {
+    #fmt_macros::writeln(make_sink(), "outer prefix {?}", failing_value());
+}

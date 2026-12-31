@@ -1,0 +1,6 @@
+// WANT: NAME-01
+// FLAGS: --freestanding
+fn main() -> i32 {
+    let text = #format("not available in freestanding");
+    return 0;
+}

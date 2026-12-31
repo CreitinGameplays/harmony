@@ -1,0 +1,34 @@
+// EXPECT: 0
+import "../../../library/core/fmt_debug.hr";
+
+// Deliberately violate the &str contract to check that the helper rejects
+// malformed sequences before constructing any borrowed output segment.
+fn rejects(bytes: &[u8]) -> bool {
+    unchecked("the backing bytes remain live while the helper examines them") {
+        let text = str::from_parts((&bytes[0]) as raw u8, bytes.len());
+        let result = fmt_debug::segment(text, 0);
+        return !result.valid && result.next == 0 && result.text == "";
+    }
+}
+
+fn main() -> i32 {
+    let continuation: [u8; 1] = [128u8];
+    let overlong2: [u8; 2] = [192u8, 128u8];
+    let truncated: [u8; 3] = [240u8, 144u8, 128u8];
+    let overlong3: [u8; 3] = [224u8, 159u8, 191u8];
+    let surrogate: [u8; 3] = [237u8, 160u8, 128u8];
+    let overlong4: [u8; 4] = [240u8, 143u8, 191u8, 191u8];
+    let too_high: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
+    let bad_tail: [u8; 3] = [226u8, 130u8, 65u8];
+    let bad_lead: [u8; 1] = [245u8];
+    if (!rejects(&continuation[..])) { return 1; }
+    if (!rejects(&overlong2[..])) { return 2; }
+    if (!rejects(&truncated[..])) { return 3; }
+    if (!rejects(&overlong3[..])) { return 4; }
+    if (!rejects(&surrogate[..])) { return 5; }
+    if (!rejects(&overlong4[..])) { return 6; }
+    if (!rejects(&too_high[..])) { return 7; }
+    if (!rejects(&bad_tail[..])) { return 8; }
+    if (!rejects(&bad_lead[..])) { return 9; }
+    return 0;
+}

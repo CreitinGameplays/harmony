@@ -7,7 +7,7 @@ import "../../../library/core/str.hr";
 struct ZeroSpec {}
 
 methods ZeroSpec {
-    fn show_spec(&self, sink: &mut str::String, spec: fmt::FmtSpec) {
+    fn show_spec(&self, sink: &mut string::String, spec: fmt::FmtSpec) {
         if (spec.zero) { sink.write_str("Z"); }
         else { sink.write_str("n"); }
         if (spec.width == 5) { sink.write_str("5"); }

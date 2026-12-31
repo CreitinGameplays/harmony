@@ -1,6 +1,6 @@
 // EXPECT: 42
-// library/core/vec.hr — the growable array.
-import "../../library/core/vec.hr";
+// library/alloc/vec.hr — the growable array.
+import "../../library/alloc/vec.hr";
 
 // Growth past the first allocation, with the elements preserved.
 fn growth() -> i32 {

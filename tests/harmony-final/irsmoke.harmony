@@ -1,6 +1,6 @@
 // R6 smoke test: lower one program and print its LLVM IR.
-import "../../library/core/mem.hr";
-import "../../library/core/vec.hr";
+import "../../harmony/driver/arena.hr";
+import "../../library/alloc/vec.hr";
 import "../../harmony/ast/node.hr";
 import "../../harmony/lexer/token.hr";
 import "../../harmony/lexer/ctx.hr";
@@ -13,7 +13,7 @@ import "../../harmony/codegen/llvm/emit.hr";
 
 fn main() -> i32 {
     let src = "fn add(a: i32, b: i32) -> i32 { return a + b; }\nfn main() -> i32 { return add(20, 22); }\n";
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut ns: node::Nodes = node::nodes_make();
     let mut lx: ctx::Ctx = ctx::make(src, "main.harmony");
     scan::scan(&mut lx, &mut arena);

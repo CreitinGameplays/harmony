@@ -1,0 +1,39 @@
+// EXPECT: 42
+// library/core/trap.hr — TrapCode names and Location contract.
+import "../../library/core/trap.hr";
+
+fn names() -> i32 {
+    if (trap::TrapCode::Index.name() != "T-INDEX") { return 1; }
+    if (trap::TrapCode::Slice.name() != "T-SLICE") { return 2; }
+    if (trap::TrapCode::Overflow.name() != "T-OVERFLOW") { return 3; }
+    if (trap::TrapCode::Div0.name() != "T-DIV0") { return 4; }
+    if (trap::TrapCode::Shift.name() != "T-SHIFT") { return 5; }
+    if (trap::TrapCode::Oom.name() != "T-OOM") { return 6; }
+    if (trap::TrapCode::Stack.name() != "T-STACK") { return 7; }
+    if (trap::TrapCode::Assert.name() != "T-ASSERT") { return 8; }
+    if (trap::TrapCode::Expect.name() != "T-EXPECT") { return 9; }
+    if (trap::TrapCode::User.name() != "T-USER") { return 10; }
+    if (trap::TrapCode::Unreachable.name() != "T-UNREACHABLE") { return 11; }
+    return 42;
+}
+
+fn locations() -> i32 {
+    let e = trap::Location::empty();
+    if (e.file != "" || e.line != 0u32 || e.col != 0u32) { return 1; }
+    if (e.is_known()) { return 2; }
+    let l = trap::Location { .file = "main.hr", .line = 12u32, .col = 3u32 };
+    if (!l.is_known()) { return 3; }
+    let dup = l;
+    if (dup.file != "main.hr" || dup.line != 12u32 || dup.col != 3u32) {
+        return 4;
+    }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = names();
+    if (a != 42) { return 100 + a; }
+    let b = locations();
+    if (b != 42) { return 200 + b; }
+    return 42;
+}

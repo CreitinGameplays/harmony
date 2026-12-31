@@ -1,0 +1,101 @@
+// EXPECT: 42
+// library/core/macros.hr — core scoped macros, laziness, and once-evaluation.
+import "../../library/core/macros.hr";
+
+fn bump(calls: &mut i32, value: i32) -> i32 {
+    *calls += 1;
+    return value;
+}
+
+fn step_true(calls: &mut i32) -> bool {
+    *calls += 1;
+    return true;
+}
+
+fn step_false(calls: &mut i32) -> bool {
+    *calls += 1;
+    return false;
+}
+
+fn maybe_macros() -> i32 {
+    let mut fallback_calls: i32 = 0;
+    let m: Maybe<i32> = Has(5);
+    let a: i32 = #macros::or_else(m, bump(&mut fallback_calls, 7));
+    if (a != 5) { return 1; }
+    if (fallback_calls != 0) { return 2; }
+    let e: Maybe<i32> = Empty;
+    let b: i32 = #macros::or_else(e, bump(&mut fallback_calls, 7));
+    if (b != 7) { return 3; }
+    if (fallback_calls != 1) { return 4; }
+
+    let good: Outcome<i32, i32> = Good(9);
+    let c: i32 = #macros::or_else_outcome(good, -1);
+    if (c != 9) { return 5; }
+    let bad: Outcome<i32, i32> = Bad(2);
+    let d: i32 = #macros::or_else_outcome(bad, -1);
+    if (d != -1) { return 6; }
+    return 42;
+}
+
+fn boolean_macros() -> i32 {
+    if (!#macros::all_true()) { return 1; }
+    if (!#macros::all_true(true, true, true)) { return 2; }
+    if (#macros::all_true(true, false, true)) { return 3; }
+    if (#macros::any_true()) { return 4; }
+    if (!#macros::any_true(false, true, false)) { return 5; }
+    if (#macros::any_true(false, false)) { return 6; }
+
+    // Short-circuit: the condition after false (all_true) or after true
+    // (any_true) is never evaluated.
+    let mut calls: i32 = 0;
+    if (#macros::all_true(true, step_false(&mut calls), step_true(&mut calls))) {
+        return 7;
+    }
+    if (calls != 1) { return 8; }
+    calls = 0;
+    if (!#macros::any_true(false, step_true(&mut calls), step_true(&mut calls))) {
+        return 9;
+    }
+    if (calls != 1) { return 10; }
+    return 42;
+}
+
+fn value_macros() -> i32 {
+    let mut calls: i32 = 0;
+    let a = #macros::max(bump(&mut calls, 3), bump(&mut calls, 9));
+    if (a != 9 || calls != 2) { return 1; }
+    calls = 0;
+    let b = #macros::min(bump(&mut calls, 3), bump(&mut calls, 9));
+    if (b != 3 || calls != 2) { return 2; }
+    calls = 0;
+    let c = #macros::clamp(bump(&mut calls, 50), bump(&mut calls, 0), bump(&mut calls, 10));
+    if (c != 10 || calls != 3) { return 3; }
+    calls = 0;
+    let d = #macros::clamp(bump(&mut calls, -5), bump(&mut calls, 0), bump(&mut calls, 10));
+    if (d != 0 || calls != 3) { return 4; }
+    calls = 0;
+    let e = #macros::clamp(bump(&mut calls, 7), bump(&mut calls, 0), bump(&mut calls, 10));
+    if (e != 7 || calls != 3) { return 5; }
+    if (#macros::max(4, 4) != 4) { return 6; }
+    if (#macros::min(-1, -2) != -2) { return 7; }
+    return 42;
+}
+
+fn asserts() -> i32 {
+    #macros::debug_assert(true);
+    #macros::debug_assert(1 == 1);
+    #macros::debug_assert_msg(2 > 1, "must hold");
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = maybe_macros();
+    if (a != 42) { return 100 + a; }
+    let b = boolean_macros();
+    if (b != 42) { return 200 + b; }
+    let c = value_macros();
+    if (c != 42) { return 300 + c; }
+    let d = asserts();
+    if (d != 42) { return 400 + d; }
+    return 42;
+}

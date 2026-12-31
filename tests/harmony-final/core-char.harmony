@@ -1,0 +1,133 @@
+// EXPECT: 42
+// library/core/char.hr — scalar conversion and ASCII/Unicode classification.
+import "../../library/core/char.hr";
+
+fn ch(code: u32) -> char {
+    let m = char::from_code(code);
+    switch (m) {
+        case Has(c): { return c; }
+        case Empty: { return '?'; }
+    }
+    return '?';
+}
+
+fn codes() -> i32 {
+    if (!char::is_scalar(0u32)) { return 1; }
+    if (!char::is_scalar(1114111u32)) { return 2; }
+    if (char::is_scalar(1114112u32)) { return 3; }
+    if (!char::is_scalar(55295u32)) { return 4; }   // 0xD7FF valid
+    if (char::is_scalar(55296u32)) { return 5; }   // 0xD800 surrogate
+    if (char::is_scalar(57343u32)) { return 6; }   // 0xDFFF surrogate
+    if (!char::is_scalar(57344u32)) { return 7; }  // 0xE000 valid
+    if (char::to_code('A') != 65u32) { return 8; }
+    if (char::to_code(ch(1114111u32)) != 1114111u32) { return 9; }
+    let m = char::from_code(65u32);
+    switch (m) {
+        case Has(c): { if (c != 'A') { return 10; } }
+        case Empty: { return 11; }
+    }
+    let bad = char::from_code(55296u32);
+    switch (bad) {
+        case Has(c): { return 12; }
+        case Empty: { }
+    }
+    let huge = char::from_code(1114112u32);
+    switch (huge) {
+        case Has(c): { return 13; }
+        case Empty: { }
+    }
+    return 42;
+}
+
+fn ascii() -> i32 {
+    if (!char::is_ascii('A') || char::is_ascii(ch(233u32))) { return 1; }
+    if (!char::is_ascii_digit('0') || !char::is_ascii_digit('9')) { return 2; }
+    if (char::is_ascii_digit('/') || char::is_ascii_digit(':')) { return 3; }
+    if (!char::is_ascii_upper('Z') || char::is_ascii_upper('a')) { return 4; }
+    if (!char::is_ascii_lower('a') || char::is_ascii_lower('Z')) { return 5; }
+    if (!char::is_ascii_alpha('z') || char::is_ascii_alpha('0')) { return 6; }
+    if (!char::is_ascii_alnum('7') || char::is_ascii_alnum('!')) { return 7; }
+    if (!char::is_ascii_hex_digit('f') || !char::is_ascii_hex_digit('F')) { return 8; }
+    if (char::is_ascii_hex_digit('g')) { return 9; }
+    if (!char::is_ascii_whitespace(' ') || !char::is_ascii_whitespace('\n')) { return 10; }
+    if (char::is_ascii_whitespace('a')) { return 11; }
+    if (!char::is_ascii_control(ch(0u32)) || !char::is_ascii_control(ch(127u32))) { return 12; }
+    if (char::is_ascii_control(' ')) { return 13; }
+    if (!char::is_ascii_punctuation('!') || char::is_ascii_punctuation('A')) { return 14; }
+    if (char::to_ascii_upper('a') != 'A' || char::to_ascii_upper('Z') != 'Z') { return 15; }
+    if (char::to_ascii_lower('A') != 'a' || char::to_ascii_lower('z') != 'z') { return 16; }
+    return 42;
+}
+
+fn unicode() -> i32 {
+    let eacute = ch(233u32);      // é
+    let Eacute = ch(201u32);      // É
+    let omega = ch(969u32);       // ω
+    let Omega = ch(937u32);       // Ω
+    let ya = ch(1103u32);         // я
+    let Ya = ch(1071u32);         // Я
+    let cjk = ch(20013u32);       // 中
+    let arabic_digit = ch(1632u32); // ٠
+
+    if (!char::is_alphabetic(eacute) || !char::is_alphabetic(Omega)) { return 1; }
+    if (!char::is_alphabetic(ya) || !char::is_alphabetic(cjk)) { return 2; }
+    if (char::is_alphabetic('0') || char::is_alphabetic('!')) { return 3; }
+    if (!char::is_numeric('5') || !char::is_numeric(arabic_digit)) { return 4; }
+    if (char::is_numeric('a')) { return 5; }
+    if (!char::is_alphanumeric(eacute) || char::is_alphanumeric('!')) { return 6; }
+    if (!char::is_whitespace(ch(160u32)) || !char::is_whitespace(ch(12288u32))) { return 7; }
+    if (char::is_whitespace('a')) { return 8; }
+    if (!char::is_control(ch(133u32)) || char::is_control(eacute)) { return 9; }
+    if (!char::is_uppercase(Eacute) || !char::is_uppercase(Omega)) { return 10; }
+    if (!char::is_lowercase(eacute) || !char::is_lowercase(omega)) { return 11; }
+    if (char::is_uppercase(omega) || char::is_lowercase(Omega)) { return 12; }
+    if (char::to_uppercase(eacute) != Eacute) { return 13; }
+    if (char::to_lowercase(Eacute) != eacute) { return 14; }
+    if (char::to_uppercase(omega) != Omega) { return 15; }
+    if (char::to_lowercase(Omega) != omega) { return 16; }
+    if (char::to_uppercase(ya) != Ya) { return 17; }
+    if (char::to_lowercase(Ya) != ya) { return 18; }
+    if (char::to_uppercase('!') != '!') { return 19; }
+    return 42;
+}
+
+fn digits() -> i32 {
+    let mut m = char::hex_value('a');
+    switch (m) {
+        case Has(v): { if (v != 10u32) { return 1; } }
+        case Empty: { return 2; }
+    }
+    m = char::hex_value('F');
+    switch (m) {
+        case Has(v): { if (v != 15u32) { return 3; } }
+        case Empty: { return 4; }
+    }
+    m = char::hex_value('g');
+    switch (m) {
+        case Has(v): { return 5; }
+        case Empty: { }
+    }
+    m = char::digit_value('7');
+    switch (m) {
+        case Has(v): { if (v != 7u32) { return 6; } }
+        case Empty: { return 7; }
+    }
+    m = char::digit_value('x');
+    switch (m) {
+        case Has(v): { return 8; }
+        case Empty: { }
+    }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = codes();
+    if (a != 42) { return 100 + a; }
+    let b = ascii();
+    if (b != 42) { return 200 + b; }
+    let c = unicode();
+    if (c != 42) { return 300 + c; }
+    let d = digits();
+    if (d != 42) { return 400 + d; }
+    return 42;
+}

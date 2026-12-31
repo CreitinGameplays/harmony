@@ -1,0 +1,189 @@
+// EXPECT: 42
+// library/core/num.hr — checked/wrapping/saturating arithmetic and conversions.
+import "../../library/core/num.hr";
+
+fn has<T: eq + copy>(m: Maybe<T>, want: T) -> bool {
+    switch (m) {
+        case Has(v): { return v == want; }
+        case Empty: { return false; }
+    }
+    return false;
+}
+
+fn empty<T: copy>(m: Maybe<T>) -> bool {
+    switch (m) {
+        case Has(v): { return false; }
+        case Empty: { return true; }
+    }
+    return true;
+}
+
+fn limits() -> i32 {
+    if (num::I8_MIN != (-127i8 - 1i8) || num::I8_MAX != 127i8) { return 1; }
+    if (num::I16_MIN != (-32767i16 - 1i16) || num::I16_MAX != 32767i16) { return 2; }
+    if (num::I32_MIN != (-2147483647i32 - 1i32) || num::I32_MAX != 2147483647i32) { return 3; }
+    if (num::I64_MIN != (-9223372036854775807i64 - 1i64)) { return 4; }
+    if (num::I64_MAX != 9223372036854775807i64) { return 5; }
+    if (num::U8_MAX != 255u8 || num::U16_MAX != 65535u16) { return 6; }
+    if (num::U32_MAX != 4294967295u32) { return 7; }
+    if (num::U64_MAX != 18446744073709551615u64) { return 8; }
+    if (num::ISIZE_MAX <= 0isize) { return 9; }
+    if (num::ISIZE_MIN >= 0isize) { return 10; }
+    if (num::USIZE_MAX <= 0usize) { return 11; }
+    return 42;
+}
+
+fn i8_ops() -> i32 {
+    let min: i8 = num::I8_MIN;
+    let max: i8 = num::I8_MAX;
+    let zero: i8 = 0i8;
+    let one: i8 = 1i8;
+    let mone: i8 = -1i8;
+    if (!empty<i8>(max.try_add(one))) { return 2; }
+    if (!empty<i8>(min.try_add(mone))) { return 3; }
+    if (!has<i8>(min.try_add(zero), min)) { return 5; }
+    let hundred: i8 = 100i8;
+    let twentyseven: i8 = 27i8;
+    if (!has<i8>(hundred.try_add(twentyseven), max)) { return 6; }
+    let mhundred: i8 = -100i8;
+    let mtwentynine: i8 = -29i8;
+    if (!empty<i8>(mhundred.try_add(mtwentynine))) { return 7; }
+
+    if (!empty<i8>(min.try_sub(one))) { return 8; }
+    if (!empty<i8>(max.try_sub(mone))) { return 9; }
+    if (!has<i8>(min.try_sub(mone), -127i8)) { return 10; }
+    if (!has<i8>(max.try_sub(max), zero)) { return 11; }
+    if (!empty<i8>(zero.try_sub(min))) { return 12; }
+
+    if (!empty<i8>(min.try_mul(mone))) { return 13; }
+    if (!has<i8>(min.try_mul(one), min)) { return 14; }
+    if (!has<i8>(min.try_mul(zero), zero)) { return 15; }
+    if (!empty<i8>(min.try_mul(2i8))) { return 16; }
+    if (!empty<i8>(mone.try_mul(min))) { return 17; }
+    if (!has<i8>(10i8.try_mul(12i8), 120i8)) { return 18; }
+    if (!has<i8>((-10i8).try_mul(12i8), -120i8)) { return 19; }
+    if (!has<i8>((-10i8).try_mul(-12i8), 120i8)) { return 20; }
+    if (!empty<i8>((-100i8).try_mul(2i8))) { return 21; }
+    if (!has<i8>(max.try_mul(mone), -127i8)) { return 22; }
+
+    if (!empty<i8>(min.try_neg())) { return 23; }
+    if (!has<i8>(zero.try_neg(), zero)) { return 24; }
+    if (!has<i8>(max.try_neg(), -127i8)) { return 25; }
+    if (!has<i8>((-127i8).try_neg(), max)) { return 26; }
+
+    if (max.wrap_add(one) != min) { return 27; }
+    if (min.wrap_sub(one) != max) { return 28; }
+    if (hundred.wrap_mul(2i8) != -56i8) { return 29; }
+    if (min.wrap_neg() != min) { return 30; }
+
+    if (max.sat_add(one) != max) { return 31; }
+    if (min.sat_add(mone) != min) { return 32; }
+    if (hundred.sat_add(-50i8) != 50i8) { return 33; }
+    if (mhundred.sat_sub(hundred) != min) { return 34; }
+    if (hundred.sat_sub(-100i8) != max) { return 35; }
+    if (max.sat_mul(2i8) != max) { return 36; }
+    if (min.sat_mul(2i8) != min) { return 37; }
+    if (min.sat_mul(mone) != max) { return 38; }
+    if (min.sat_neg() != max) { return 39; }
+    if (max.sat_neg() != -127i8) { return 40; }
+    return 42;
+}
+
+fn wide_ops() -> i32 {
+    let m: u8 = 250u8;
+    if (m.sat_add(10u8) != 255u8) { return 1; }
+    if (5u8.sat_sub(10u8) != 0u8) { return 2; }
+    if (20u8.sat_mul(20u8) != 255u8) { return 3; }
+    let u: u8 = 255u8;
+    if (u.wrap_add(1u8) != 0u8) { return 4; }
+    if (0u8.wrap_sub(1u8) != 255u8) { return 5; }
+    if (16u8.wrap_mul(16u8) != 0u8) { return 6; }
+    if (!empty<u8>(5u8.try_sub(10u8))) { return 8; }
+    if (!has<u8>(0u8.try_neg(), 0u8)) { return 9; }
+    if (!empty<u8>(1u8.try_neg())) { return 10; }
+
+    let umax: u64 = num::U64_MAX;
+    if (umax.wrap_add(1u64) != 0u64) { return 11; }
+    if (umax.wrap_mul(2u64) != num::U64_MAX - 1u64) { return 12; }
+    let peak: u64 = 0x100000000u64;
+    if (peak.wrap_mul(peak) != 0u64) { return 13; }
+    let lowmask: u64 = 4294967295u64;
+    if (lowmask.wrap_mul(lowmask) != 18446744065119617025u64) { return 14; }
+    if (umax.sat_add(1u64) != umax) { return 15; }
+    if (1u64.sat_sub(2u64) != 0u64) { return 16; }
+    if (umax.sat_mul(2u64) != umax) { return 17; }
+
+    let imax: i64 = num::I64_MAX;
+    let imin: i64 = num::I64_MIN;
+    if (imax.wrap_add(1i64) != imin) { return 18; }
+    if (imin.wrap_sub(1i64) != imax) { return 19; }
+    if (imin.wrap_neg() != imin) { return 20; }
+    if (!has<i64>(imin.try_add(0i64), imin)) { return 21; }
+    if (!empty<i64>(imax.try_add(1i64))) { return 22; }
+    if (!empty<i64>(imin.try_sub(1i64))) { return 23; }
+    if (!empty<i64>(imin.try_mul(-1i64))) { return 24; }
+    if (!has<i64>(imin.try_mul(1i64), imin)) { return 25; }
+    if (!empty<i64>(imin.try_neg())) { return 26; }
+    if (imin.sat_neg() != imax) { return 27; }
+    return 42;
+}
+
+fn conversions() -> i32 {
+    // narrow: ranges and sign edges.
+    if (!has<u8>(num::narrow<i64, u8>(255i64), 255u8)) { return 1; }
+    if (!empty<u8>(num::narrow<i64, u8>(256i64))) { return 2; }
+    if (!empty<u8>(num::narrow<i64, u8>(-1i64))) { return 3; }
+    if (!empty<u8>(num::narrow<i64, u8>(300i64))) { return 4; }
+    if (!has<i8>(num::narrow<i64, i8>(127i64), 127i8)) { return 5; }
+    if (!empty<i8>(num::narrow<i64, i8>(128i64))) { return 6; }
+    if (!has<i8>(num::narrow<i64, i8>(-128i64), num::I8_MIN)) { return 7; }
+    if (!empty<i8>(num::narrow<i64, i8>(-129i64))) { return 8; }
+    if (!has<i64>(num::narrow<i8, i64>(num::I8_MIN), -128i64)) { return 9; }
+    if (!has<i64>(num::narrow<u8, i64>(255u8), 255i64)) { return 10; }
+    if (!has<i8>(num::narrow<u8, i8>(127u8), 127i8)) { return 11; }
+    if (!empty<i8>(num::narrow<u8, i8>(128u8))) { return 12; }
+    if (!empty<i32>(num::narrow<u64, i32>(num::U64_MAX))) { return 13; }
+    if (!has<i32>(num::narrow<u64, i32>(2147483647u64), 2147483647i32)) { return 14; }
+    if (!empty<i32>(num::narrow<u64, i32>(2147483648u64))) { return 15; }
+    if (!empty<u64>(num::narrow<i64, u64>(-1i64))) { return 16; }
+    if (!has<u64>(num::narrow<i64, u64>(0i64), 0u64)) { return 17; }
+    if (!has<u64>(num::narrow<i64, u64>(num::I64_MAX), 9223372036854775807u64)) { return 18; }
+    if (!has<u32>(num::narrow<u64, u32>(4294967295u64), 4294967295u32)) { return 19; }
+    if (!empty<u32>(num::narrow<u64, u32>(4294967296u64))) { return 20; }
+
+    // wrap: low-bit truncation across signed/unsigned boundaries.
+    if (num::wrap<i64, u8>(300i64) != 44u8) { return 21; }
+    if (num::wrap<i64, u8>(-1i64) != 255u8) { return 22; }
+    if (num::wrap<u64, i32>(num::U64_MAX) != -1i32) { return 23; }
+
+    // sat: clamp at the destination min/max.
+    if (num::sat<i64, u8>(300i64) != 255u8) { return 24; }
+    if (num::sat<i64, u8>(-5i64) != 0u8) { return 25; }
+    if (num::sat<u64, i32>(num::U64_MAX) != num::I32_MAX) { return 26; }
+    if (num::sat<i64, i8>(-200i64) != num::I8_MIN) { return 27; }
+    if (num::sat<i64, i8>(200i64) != 127i8) { return 28; }
+    if (num::sat<i64, i64>(num::I64_MIN) != num::I64_MIN) { return 29; }
+    if (num::sat<u64, u64>(num::U64_MAX) != num::U64_MAX) { return 30; }
+    if (num::sat<u64, u8>(num::U64_MAX) != 255u8) { return 31; }
+
+    // approx: numeric widening/float conversions.
+    let f: f64 = num::approx<i64, f64>(42i64);
+    if (f != 42.0) { return 32; }
+    let g: f32 = num::approx<i64, f32>(42i64);
+    if (g != 42.0f32) { return 33; }
+    let h: f64 = num::approx<f32, f64>(1.5f32);
+    if (h != 1.5) { return 34; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = limits();
+    if (a != 42) { return 100 + a; }
+    let b = i8_ops();
+    if (b != 42) { return 200 + b; }
+    let c = wide_ops();
+    if (c != 42) { return 300 + c; }
+    let d = conversions();
+    if (d != 42) { return 400 + d; }
+    return 42;
+}

@@ -5,7 +5,8 @@
 // structs never do. The `unchecked` promise is kept in one auditable place
 // here instead of at every call site (§13).
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/std/sys.hr";
 
 extern "C" fn hc_llvm_parse_c(text: raw u8, len: usize) -> raw u8;
@@ -38,7 +39,7 @@ export fn dispose(module: raw u8) {
 // Links objects in-process with embedded LLD. `flags`: 1 = include the
 // embedded host runtime, 2 = also include the small LLVM-C core object for a
 // compiler self-rebuild.
-export fn link(objs: &vec::Vec<str::String>, output: &str, flags: i32) -> i32 {
+export fn link(objs: &vec::Vec<string::String>, output: &str, flags: i32) -> i32 {
     let mut ptrs: raw mut i64 = Raw::null<i64>();
     unchecked("one extra slot holds the NULL terminator of argv") {
         ptrs = alloc<i64>(objs.len() + 1);

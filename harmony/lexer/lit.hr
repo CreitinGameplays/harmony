@@ -8,10 +8,10 @@
 // These mirror harmony-base's lexlit.c2 *behavior*, including the two bugs
 // fixed while writing the R2 corpus: a fraction and exponent may coexist
 // (`1.5e3`), and a float's `len` is the spelling's length (no suffix).
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/str.hr";
 import "../../library/core/fmt.hr";
-import "../../library/core/mem.hr";
+import "../../harmony/driver/arena.hr";
 import "token.hr";
 import "ctx.hr";
 

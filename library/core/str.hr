@@ -1,19 +1,11 @@
-// library/core/str.hr — text helpers and a growable `String`.
+// library/core/str.hr — allocation-free `&str` views and UTF-8 helpers.
 //
-// `harmony` is written in Harmony, so it speaks `&str` in signatures and
-// builds `String` when it needs to synthesize text (mangled symbols, rendered
-// diagnostics). Two rules keep this layer honest:
-//
-//   * `&str` is a *view*: every function here reads bytes and allocates
-//     nothing unless it returns a `String`.
-//   * `String` owns a `Vec<u8>` and promises valid UTF-8. The constructors
-//     that can break that promise are the raw ones, which stay `unchecked`.
+// This module is part of the freestanding core: it never allocates and never
+// touches the OS. Owned, growable text lives in `library/alloc/string.hr`.
 //
 // Byte-level indexing uses `s.as_bytes()` (§5.2: `s[i]` is not
 // integer-indexable — "the 3rd what?" — the byte view is explicit).
-//
-// `String` is built on `Vec<u8>`, so the module imports it (§6.7).
-import "vec.hr";
+import "char.hr";
 
 // ---------------------------------------------------------------------------
 // Byte classification. The scanner's whole alphabet lives here.
@@ -46,6 +38,11 @@ export fn len(s: &str) -> usize { return s.len(); }
 export fn is_empty(s: &str) -> bool { return s.len() == 0; }
 export fn byte_at(s: &str, i: usize) -> u8 { return s.as_bytes()[i]; }
 
+// The byte view of a string. No copy; the view borrows the same storage.
+export fn bytes(s: &str) -> &[u8] {
+    return s.as_bytes();
+}
+
 // Byte-wise equality (the `==` operator already compares contents, but code
 // that walks a cursor wants the explicit helper).
 export fn eq(a: &str, b: &str) -> bool { return a == b; }
@@ -77,6 +74,7 @@ export fn ends_with(s: &str, suf: &str) -> bool {
 
 // First index of `needle` at or after `from`, or -1.
 export fn find_from(s: &str, needle: &str, from: usize) -> i64 {
+    if (from > s.len()) { return -1; }
     if (needle.len() == 0) { return from as i64; }
     if (needle.len() > s.len()) { return -1; }
     let a = s.as_bytes();
@@ -109,8 +107,7 @@ export fn slice(s: &str, lo: usize, hi: usize) -> &str {
     return &s[lo..hi];
 }
 
-// Trims ASCII whitespace from both ends. Formatting and comment handling need
-// this without allocating a new String.
+// Trims ASCII whitespace from both ends.
 export fn trim(s: &str) -> &str {
     let b = s.as_bytes();
     let mut lo: usize = 0;
@@ -120,164 +117,150 @@ export fn trim(s: &str) -> &str {
     return slice(s, lo, hi);
 }
 
-// ---------------------------------------------------------------------------
-// `String`: an owned, growable, valid-UTF-8 byte buffer.
-// ---------------------------------------------------------------------------
-export struct String {
-    bytes: vec::Vec<u8>;
+export fn trim_start(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut lo: usize = 0;
+    while (lo < b.len() && is_space(b[lo])) { lo += 1; }
+    return slice(s, lo, b.len());
 }
 
-methods String {
-    export fn make() -> String {
-        return String { .bytes = vec::Vec<u8>::make() };
-    }
+export fn trim_end(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut hi: usize = b.len();
+    while (hi > 0 && is_space(b[hi - 1])) { hi -= 1; }
+    return slice(s, 0, hi);
+}
 
-    export fn len(&self) -> usize { return self.bytes.len(); }
-    export fn is_empty(&self) -> bool { return self.bytes.len() == 0; }
-    export fn byte_at(&self, i: usize) -> u8 { return *self.bytes.get(i); }
-    export fn clear(&mut self) { self.bytes.clear(); }
-    export fn release(&mut self) { self.bytes.release(); }
+// ---------------------------------------------------------------------------
+// UTF-8: scalar decoding, validation, character boundaries.
+// ---------------------------------------------------------------------------
+// The decoded scalar at `at` (byte offset). `valid=false` for an incomplete,
+// overlong, surrogate, or out-of-range sequence; `next` is then unchanged or
+// points past the bytes consumed. `at == s.len()` is end-of-input.
+export copy struct Scalar {
+    code: u32;
+    next: usize;
+    valid: bool;
+}
 
-    // Inserts `s` at byte offset `at`, shifting the tail in place. Used by the
-    // LLVM emitter to hoist drop-flag allocas into a function's entry block
-    // without rebuilding (and reallocating) the whole module text per function.
-    export fn insert(&mut self, at: usize, s: &str) {
-        let add = s.len();
-        if (add == 0) { return; }
-        let old = self.bytes.len();
-        self.bytes.reserve(old + add);
-        self.bytes.set_len(old + add);
-        let mut i: usize = old;
-        while (i > at) {
-            i -= 1;
-            let b = *self.bytes.get(i);
-            self.bytes.set(i + add, b);
-        }
-        let src = s.as_bytes();
-        let mut j: usize = 0;
-        while (j < add) {
-            self.bytes.set(at + j, src[j]);
-            j += 1;
-        }
+export fn decode_at(s: &str, at: usize) -> Scalar {
+    let bad = Scalar { .code = 0u32, .next = at, .valid = false };
+    let b = s.as_bytes();
+    if (at >= b.len()) { return bad; }
+    let first = b[at];
+    if (first < 128u8) {
+        return Scalar { .code = first as u32, .next = at + 1, .valid = true };
     }
+    let mut width: usize = 0;
+    if (first >= 194u8 && first <= 223u8) { width = 2; }
+    else if (first >= 224u8 && first <= 239u8) { width = 3; }
+    else if (first >= 240u8 && first <= 244u8) { width = 4; }
+    else { return bad; }
+    if (width > b.len() - at) { return bad; }
+    let second = b[at + 1];
+    if (second < 128u8 || second > 191u8) { return bad; }
+    if (first == 224u8 && second < 160u8) { return bad; }
+    if (first == 237u8 && second > 159u8) { return bad; }
+    if (first == 240u8 && second < 144u8) { return bad; }
+    if (first == 244u8 && second > 143u8) { return bad; }
+    let mut code: u32 = 0u32;
+    if (width == 2) {
+        code = ((first as u32 & 31u32) << 6) | (second as u32 & 63u32);
+    } else if (width == 3) {
+        let third = b[at + 2];
+        if (third < 128u8 || third > 191u8) { return bad; }
+        code = ((first as u32 & 15u32) << 12)
+             | ((second as u32 & 63u32) << 6)
+             | (third as u32 & 63u32);
+    } else {
+        let third = b[at + 2];
+        let fourth = b[at + 3];
+        if (third < 128u8 || third > 191u8) { return bad; }
+        if (fourth < 128u8 || fourth > 191u8) { return bad; }
+        code = ((first as u32 & 7u32) << 18)
+             | ((second as u32 & 63u32) << 12)
+             | ((third as u32 & 63u32) << 6)
+             | (fourth as u32 & 63u32);
+    }
+    return Scalar { .code = code, .next = at + width, .valid = true };
+}
 
-    // A `&str` view of the current contents. `self` is shared, so the view
-    // cannot outlive a mutation by the borrow rules once they land (M3).
-    export fn as_str(&self) -> &str {
-        // An empty String has no slot 0: reading through a null pointer would
-        // fault. Return a static empty slice instead. (A parsed empty string
-        // literal `""` reaches this path, so it is not a theoretical case.)
-        if (self.bytes.len() == 0) { return ""; }
-        unchecked("the bytes are valid UTF-8 by construction (see push_byte)") {
-            return str::from_parts(self.bytes.get_unchecked(0) as raw u8, self.bytes.len());
-        }
+export fn valid_utf8(s: &str) -> bool {
+    let mut at: usize = 0;
+    while (at < s.len()) {
+        let sc = decode_at(s, at);
+        if (!sc.valid || sc.next <= at) { return false; }
+        at = sc.next;
     }
+    return true;
+}
 
-    // Appends one byte. The `String` buffer is a raw byte vector, so all 256
-    // values are accepted: UTF-8 text is appended byte by byte (a caller that
-    // walks a &str gets the encoded bytes via as_bytes(), which are valid
-    // UTF-8 by construction). Restricting this to ASCII silently dropped
-    // non-ASCII text -- `json_escape("héllo")` lost the é.
-    export fn push_byte(&mut self, b: u8) {
-        self.bytes.push(b);
-    }
+// True when `at` is a valid UTF-8 character boundary in `s`.
+export fn is_char_boundary(s: &str, at: usize) -> bool {
+    if (at > s.len()) { return false; }
+    if (at == s.len()) { return true; }
+    return (s.as_bytes()[at] & 192u8) != 128u8;
+}
 
-    export fn push(&mut self, s: &str) {
-        let a = s.as_bytes();
-        let mut i: usize = 0;
-        while (i < s.len()) {
-            self.bytes.push(a[i]);
-            i += 1;
-        }
-    }
+// An iterator over the Unicode scalar values of a string. Invalid UTF-8 ends
+// the iterator (use `valid_utf8` to check the whole input first).
+export struct Chars<life a> {
+    text: &life(a) str;
+    pos: usize;
+}
 
-    export fn write_str(&mut self, s: &str) {
-        self.push(s);
+methods<life a> Chars<life(a)> {
+    export fn next(&mut self) -> Maybe<char> {
+        if (self.pos >= self.text.len()) { return Empty; }
+        let sc = decode_at(self.text, self.pos);
+        if (!sc.valid || sc.next <= self.pos) {
+            self.pos = self.text.len();
+            return Empty;
+        }
+        self.pos = sc.next;
+        return char::from_code(sc.code);
     }
+}
 
-    // A lone non-ASCII byte is not valid UTF-8. Use write_str for whole text.
-    export fn write_byte(&mut self, b: u8) {
-        assert(b < 128u8, "String.write_byte requires an ASCII byte");
-        self.push_byte(b);
-    }
+export fn chars<life a>(s: &life(a) str) -> Chars<life(a)> {
+    return Chars<life(a)> { .text = s, .pos = 0 };
+}
 
-    // Appends a decimal integer.
-    export fn push_i64(&mut self, v: i64) {
-        let mut buf: [u8; 24] = [0u8; 24];
-        let mut n: usize = 0;
-        let mut x: i64 = v;
-        let neg = x < 0;
-        // Build the digits backwards, then copy them forwards.
-        if (x == 0) {
-            self.bytes.push(48u8);
-        } else {
-            if (neg) {
-                // Avoid negating i64::MIN by working on a positive quotient
-                // per digit; the magnitude fits in u64.
-                while (x != 0) {
-                    let d = 0 - (x % 10);
-                    buf[n] = 48u8 + (d as u8);
-                    n += 1;
-                    x = x / 10;
-                }
-            } else {
-                while (x != 0) {
-                    buf[n] = 48u8 + ((x % 10) as u8);
-                    n += 1;
-                    x = x / 10;
-                }
-            }
-            if (neg) { self.bytes.push(45u8); }
-            while (n > 0) {
-                n -= 1;
-                self.bytes.push(buf[n]);
-            }
-        }
-    }
+// A non-allocating split iterator. A separator of "" yields `Empty` (there is
+// no useful infinite sequence of empty separators). Trailing separators yield
+// a final empty piece, matching the usual split contract.
+export struct Split<life a> {
+    text: &life(a) str;
+    sep: &life(a) str;
+    pos: usize;
+    done: bool;
+}
 
-    // Appends an unsigned integer.
-    export fn push_u64(&mut self, v: u64) {
-        let mut buf: [u8; 24] = [0u8; 24];
-        let mut n: usize = 0;
-        let mut x: u64 = v;
-        if (x == 0) {
-            self.bytes.push(48u8);
-            return;
+methods<life a> Split<life(a)> {
+    export fn next(&mut self) -> Maybe<&life(a) str> {
+        if (self.done) { return Empty; }
+        if (self.sep.len() == 0) {
+            self.done = true;
+            return Empty;
         }
-        while (x != 0) {
-            buf[n] = 48u8 + ((x % 10u64) as u8);
-            n += 1;
-            x = x / 10u64;
+        let at = find_from(self.text, self.sep, self.pos);
+        if (at < 0) {
+            self.done = true;
+            let rest = &self.text[self.pos..self.text.len()];
+            return Has(rest);
         }
-        while (n > 0) {
-            n -= 1;
-            self.bytes.push(buf[n]);
-        }
+        let cut = at as usize;
+        let piece = &self.text[self.pos..cut];
+        self.pos = cut + self.sep.len();
+        return Has(piece);
     }
+}
 
-    // Appends a lowercase hex integer, zero-padded to `width` digits.
-    export fn push_hex(&mut self, v: u64, width: usize) {
-        let mut buf: [u8; 16] = [0u8; 16];
-        let mut n: usize = 0;
-        let mut x: u64 = v;
-        if (x == 0) {
-            buf[0] = 48u8;
-            n = 1;
-        } else {
-            while (x != 0 && n < 16) {
-                let d: u8 = (x % 16u64) as u8;
-                if (d < 10u8) { buf[n] = 48u8 + d; } else { buf[n] = 87u8 + d; }
-                n += 1;
-                x = x / 16u64;
-            }
-        }
-        while (n < width && n < 16) {
-            buf[n] = 48u8;
-            n += 1;
-        }
-        while (n > 0) {
-            n -= 1;
-            self.bytes.push(buf[n]);
-        }
-    }
+export fn split<life a>(s: &life(a) str, sep: &life(a) str) -> Split<life(a)> {
+    return Split<life(a)> { .text = s, .sep = sep, .pos = 0, .done = false };
+}
+
+// True when the string contains no UTF-8 continuation errors and is non-empty.
+export fn has_text(s: &str) -> bool {
+    return s.len() > 0 && valid_utf8(s);
 }

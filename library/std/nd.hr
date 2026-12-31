@@ -9,7 +9,7 @@
 // `NdVec<T>` has a runtime rank, so it handles 2D, 5D, or 12D tensors chosen
 // after compilation. Fixed-rank shapes use `[T; d0, d1, ...]` and
 // `&[T; _, _, ...]` directly.
-import "../core/vec.hr";
+import "../alloc/vec.hr";
 
 export struct NdVec<T> {
     buf: vec::Vec<T>;

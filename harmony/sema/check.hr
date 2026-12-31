@@ -13,8 +13,10 @@
 // requires a callee to be declared before its caller when this file is
 // imported, so helpers come before their users.
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/fmt.hr";
+import "../../library/alloc/diagfmt.hr";
 import "../../harmony/ast/node.hr";
 import "types.hr";
 
@@ -58,12 +60,12 @@ export struct Checker {
     gen_tys: vec::Vec<i32>;     // generic type templates
     ability_decls: vec::Vec<i32>;   // v1: ability declaration handles
     macros: vec::Vec<i32>;          // scoped AST macro declarations (§20.5)
-    inst_names: vec::Vec<str::String>; // type-instance reuse: mangled name
-    inst_bases: vec::Vec<str::String>; // template base name
+    inst_names: vec::Vec<string::String>; // type-instance reuse: mangled name
+    inst_bases: vec::Vec<string::String>; // template base name
     inst_ids: vec::Vec<i32>;    // the instance type id
     inst_args: vec::Vec<i32>;   // resolved args, max_targs per row
     max_targs: usize;           // fixed row width for inst_args
-    diags: vec::Vec<fmt::Diag>;
+    diags: vec::Vec<diagfmt::Diag>;
     sources: vec::Vec<Source>;
     path: &str;
     cur_fn: i32;                // current function handle, -1 outside
@@ -72,8 +74,8 @@ export struct Checker {
     array_hint: i32;            // declared element type for an array literal
     callee: i32;                // current callee path handle (generic base targs)
     gtmpls: vec::Vec<i32>;      // generic method templates (methods<T> T<T>)
-    gtbases: vec::Vec<str::String>;  // their receiver base name ("Box")
-    gtnames: vec::Vec<str::String>;  // their method name ("make")
+    gtbases: vec::Vec<string::String>;  // their receiver base name ("Box")
+    gtnames: vec::Vec<string::String>;  // their method name ("make")
     gtblks: vec::Vec<i32>;           // the methods block (its kids3 = receiver args)
     unchecked_depth: i32;
     deny_unchecked: i32;
@@ -114,12 +116,12 @@ export fn make(nodes: node::Nodes, path: &str) -> Checker {
         .gen_tys = vec::Vec<i32>::make(),
         .ability_decls = vec::Vec<i32>::make(),
         .macros = vec::Vec<i32>::make(),
-        .inst_names = vec::Vec<str::String>::make(),
-        .inst_bases = vec::Vec<str::String>::make(),
+        .inst_names = vec::Vec<string::String>::make(),
+        .inst_bases = vec::Vec<string::String>::make(),
         .inst_ids = vec::Vec<i32>::make(),
         .inst_args = vec::Vec<i32>::make(),
         .max_targs = 8,
-        .diags = vec::Vec<fmt::Diag>::make(),
+        .diags = vec::Vec<diagfmt::Diag>::make(),
         .sources = vec::Vec<Source>::make(),
         .path = path,
         .cur_fn = -1,
@@ -128,8 +130,8 @@ export fn make(nodes: node::Nodes, path: &str) -> Checker {
         .array_hint = 0,
         .callee = -1,
         .gtmpls = vec::Vec<i32>::make(),
-        .gtbases = vec::Vec<str::String>::make(),
-        .gtnames = vec::Vec<str::String>::make(),
+        .gtbases = vec::Vec<string::String>::make(),
+        .gtnames = vec::Vec<string::String>::make(),
         .gtblks = vec::Vec<i32>::make(),
         .unchecked_depth = 0,
         .deny_unchecked = 0,
@@ -183,7 +185,7 @@ fn add_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) ->
         if (n.src_path != "") { file = n.src_path; }
     }
     let source = source_for(&*c, file);
-    c.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+    c.diags.push(diagfmt::make(code, diagfmt::Severity::Stop, title, summary,
                            file, line, col, source));
     let idx = c.diags.len() as i32 - 1;
     // A diagnostic inside expanded code points at the macro body; add the
@@ -196,12 +198,12 @@ fn add_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) ->
                 let mut ofile = c.path;
                 if (origin.src_path != "") { ofile = origin.src_path; }
                 let osrc = source_for(&*c, ofile);
-                let mut label: str::String = str::String::make();
+                let mut label: string::String = string::String::make();
                 label.push("expanded from macro `");
                 label.push(origin.sval);
                 label.push("`");
                 let mut d = *c.diags.get(idx as usize);
-                fmt::add_step(&mut d, fmt::ROLE_USED, ofile, origin.line,
+                diagfmt::add_step(&mut d, diagfmt::ROLE_USED, ofile, origin.line,
                               origin.col, osrc, label.as_str(), 0);
                 c.diags.set(idx as usize, d);
             }
@@ -226,7 +228,7 @@ fn warn_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) -
     if (str::starts_with(file, "library/")
         || str::find(file, "/library/") >= 0) { return -1; }
     let source = source_for(&*c, file);
-    c.diags.push(fmt::make(code, fmt::Severity::Warn, title, summary,
+    c.diags.push(diagfmt::make(code, diagfmt::Severity::Warn, title, summary,
                            file, line, col, source));
     return c.diags.len() as i32 - 1;
 }
@@ -241,7 +243,7 @@ export fn attach_step(c: &mut Checker, idx: i32, role: i32, node_h: i32,
     if (n.src_path != "") { file = n.src_path; }
     let source = source_for(&*c, file);
     let mut d = *c.diags.get(idx as usize);
-    fmt::add_step(&mut d, role, file, n.line, n.col, source, label, trigger);
+    diagfmt::add_step(&mut d, role, file, n.line, n.col, source, label, trigger);
     c.diags.set(idx as usize, d);
 }
 
@@ -250,7 +252,7 @@ export fn fold_diag(c: &mut Checker, idx: i32, node_h: i32) {
     if (idx < 0 || node_h < 0) { return; }
     let n = node::get(&c.nodes, node_h);
     let mut d = *c.diags.get(idx as usize);
-    fmt::add_also(&mut d, n.line);
+    diagfmt::add_also(&mut d, n.line);
     c.diags.set(idx as usize, d);
 }
 
@@ -308,7 +310,7 @@ export fn stop_count(c: &Checker) -> i32 {
     let mut n: i32 = 0;
     let mut i: usize = 0;
     while (i < c.diags.len()) {
-        if (c.diags.get(i).severity == fmt::Severity::Stop) { n += 1; }
+        if (c.diags.get(i).severity == diagfmt::Severity::Stop) { n += 1; }
         i += 1;
     }
     return n;
@@ -321,7 +323,7 @@ export fn diag_ownership(c: &mut Checker, code: &str, title: &str,
 }
 
 fn mismatch(c: &mut Checker, at: i32, want: i32, got: i32, what: &str) {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(what);
     s.push(": expected `");
     s.push(types::tname(&c.types, want));
@@ -332,7 +334,7 @@ fn mismatch(c: &mut Checker, at: i32, want: i32, got: i32, what: &str) {
 }
 
 fn err_arity(c: &mut Checker, at: i32, fname: &str, want: usize, got: usize) {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("`");
     s.push(fname);
     s.push("` takes ");
@@ -343,7 +345,7 @@ fn err_arity(c: &mut Checker, at: i32, fname: &str, want: usize, got: usize) {
 }
 
 fn err_condition(c: &mut Checker, at: i32, got: i32, what: &str) {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(what);
     s.push(" must be `bool`, found `");
     s.push(types::tname(&c.types, got));
@@ -352,7 +354,7 @@ fn err_condition(c: &mut Checker, at: i32, got: i32, what: &str) {
 }
 
 fn err_no_field(c: &mut Checker, at: i32, ty: i32, field: &str) {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("`");
     s.push(types::tname(&c.types, ty));
     s.push("` has no field `");
@@ -362,7 +364,7 @@ fn err_no_field(c: &mut Checker, at: i32, ty: i32, field: &str) {
 }
 
 fn err_unknown(c: &mut Checker, at: i32, name: &str, is_type: bool) {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     if (is_type) {
         s.push("no type named `");
     } else {
@@ -378,7 +380,7 @@ fn err_unknown(c: &mut Checker, at: i32, name: &str, is_type: bool) {
 }
 
 fn err_needs_unchecked(c: &mut Checker, at: i32, what: &str) {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(what);
     s.push(" needs `unchecked(\"why\") { ... }`");
     add_diag(c, "UNCK-01", "operation needs `unchecked`", s.as_str(), at);
@@ -412,7 +414,7 @@ fn declare(c: &mut Checker, at: i32, name: &str, kind: i32, ty: i32,
     let mut i = lo;
     while (i < c.syms.len()) {
         if (c.syms.get(i).name == name) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("the name `");
             s.push(name);
             s.push("` is already used in this scope");
@@ -496,7 +498,7 @@ fn prefix(s: &str, n: usize) -> &str { return &s[0..n]; }
 fn suffix(s: &str, n: usize) -> &str { return &s[n..s.len()]; }
 
 fn concat3(a: &str, b: &str, d: &str) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(a); s.push(b); s.push(d);
     return s.as_str();
 }
@@ -715,8 +717,8 @@ fn is_builtin_bound(name: &str) -> bool {
 
 // Splits `T: Drawable + ord` into the bound names after the colon. The parser
 // emits exactly `name: a + b`, but trimming keeps this robust to spacing.
-fn bound_names(s: &str) -> vec::Vec<str::String> {
-    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+fn bound_names(s: &str) -> vec::Vec<string::String> {
+    let mut out: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let b = s.as_bytes();
     let mut i: usize = 0;
     while (i < b.len() && b[i] != 58u8) { i += 1; }   // ':'
@@ -730,7 +732,7 @@ fn bound_names(s: &str) -> vec::Vec<str::String> {
             while (a < z && b[a] == 32u8) { a += 1; }
             while (z > a && b[z - 1] == 32u8) { z -= 1; }
             if (z > a) {
-                let mut bname: str::String = str::String::make();
+                let mut bname: string::String = string::String::make();
                 bname.push(str::slice(s, a, z));
                 out.push(bname);
             }
@@ -841,7 +843,7 @@ fn validate_bounds(c: &mut Checker, gp_h: i32) {
     while (i < names.len()) {
         let name = names.get(i).as_str();
         if (!is_builtin_bound(name) && find_ability(&*c, name) < 0) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("no ability named `");
             s.push(name);
             s.push("` is declared");
@@ -871,7 +873,7 @@ fn check_ability_bounds(c: &mut Checker, tmpl: i32,
                 // final instantiation with a concrete type re-checks it.
                 if (ah >= 0 && types::type_kind(&c.types, ty) != types::CTY_GENPARAM
                     && !type_has_ability(c, ty, ah)) {
-                    let mut s: str::String = str::String::make();
+                    let mut s: string::String = string::String::make();
                     s.push(types::tname(&c.types, ty));
                     s.push(" does not have ability `");
                     s.push(name);
@@ -907,7 +909,7 @@ fn genparam_has_bound(c: &Checker, ty: i32, want: &str) -> bool {
 fn is_owning_collection(t: &types::Types, id: i32) -> bool {
     let name = types::tname(t, id);
     return str::starts_with(name, "vec::Vec")
-        || str::starts_with(name, "str::String");
+        || str::starts_with(name, "string::String");
 }
 
 export fn has_cleanup(c: &Checker, ty: i32) -> bool {
@@ -1109,7 +1111,7 @@ export fn all_type_ids(c: &Checker) -> vec::Vec<i32> {
 // stored in `a` and the parameter types in the member list. Parameters get
 // synthetic empty names — they are never visible as struct fields.
 fn make_fn_type(c: &mut Checker, ret: i32, params: &vec::Vec<i32>) -> i32 {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("fn(");
     let mut i: usize = 0;
     while (i < params.len()) {
@@ -1178,8 +1180,8 @@ fn dim_nodes(c: &Checker, n: &node::Node) -> vec::Vec<i32> {
     return out;
 }
 
-fn nd_dim_name(v: i32) -> str::String {
-    let mut s: str::String = str::String::make();
+fn nd_dim_name(v: i32) -> string::String {
+    let mut s: string::String = string::String::make();
     if (v < 0) { s.push("_"); }
     else { s.push_i64(v as i64); }
     return s;
@@ -1192,7 +1194,7 @@ fn make_nd_array_type(c: &mut Checker, leaf: i32, dims: &vec::Vec<i32>) -> i32 {
     let mut k: usize = dims.len();
     while (k > 0) {
         k -= 1;
-        let mut name: str::String = str::String::make();
+        let mut name: string::String = string::String::make();
         name.push("[");
         name.push(types::tname(&c.types, leaf));
         name.push("; ");
@@ -1210,7 +1212,7 @@ fn make_nd_array_type(c: &mut Checker, leaf: i32, dims: &vec::Vec<i32>) -> i32 {
 }
 
 fn make_ndview_type(c: &mut Checker, leaf: i32, rank: i32, is_mut: i32) -> i32 {
-    let mut name: str::String = str::String::make();
+    let mut name: string::String = string::String::make();
     if (is_mut != 0) { name.push("&mut ["); }
     else { name.push("&["); }
     name.push(types::tname(&c.types, leaf));
@@ -1430,7 +1432,7 @@ fn resolve_type_name(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
 
 // Registers the prelude enums Maybe<T> and Outcome<T, E> as templates.
 fn register_prelude(c: &mut Checker) {
-    let mut nm: str::String = str::String::make();
+    let mut nm: string::String = string::String::make();
     nm.push("Maybe");
     let m = node::new_node(&mut c.nodes, node::AST_ENUM);
     node::set_sval(&mut c.nodes, m, nm.as_str());
@@ -1541,6 +1543,19 @@ fn subst_type(c: &mut Checker, h: i32, params: &node::Node, args: &vec::Vec<i32>
     // For composite type nodes, substitute recursively into a temporary by
     // stamping the child nodes (the template is cloned by the caller in R6;
     // here a fresh type is built directly from the resolved children).
+    if (n.kind == node::AST_TYPE_FN) {
+        let mut pts: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < n.kids.len()) {
+            let pt = subst_type(c, *n.kids.get(i), params, args);
+            if (pt == types::TY_INVALID) { return types::TY_INVALID; }
+            pts.push(pt);
+            i += 1;
+        }
+        let ret = subst_type(c, n.a, params, args);
+        if (ret == types::TY_INVALID) { return types::TY_INVALID; }
+        return make_fn_type(c, ret, &pts);
+    }
     if (n.kind == node::AST_TYPE_REF) {
         // `str` is unsized and only exists behind a reference (§5.3). A
         // substituted `&life(a) str` must stay the fat string type, not fall
@@ -1567,11 +1582,17 @@ fn subst_type(c: &mut Checker, h: i32, params: &node::Node, args: &vec::Vec<i32>
             return inner;
         }
         let mut kd: i32 = types::CTY_REF;
+        let mut nm: &str = "&";
         if (n.kind == node::AST_TYPE_RAW) {
             kd = types::CTY_PTR;
-            if (n.ival == 1) { kd = types::CTY_MUTPTR; }
-        } else if (n.ival == 1) { kd = types::CTY_MUTREF; }
-        return types::new_type(&mut c.types, kd, types::tname(&c.types, inner), inner, 0);
+            nm = "raw ";
+            if (n.ival == 1) { kd = types::CTY_MUTPTR; nm = "raw mut "; }
+        } else if (n.ival == 1) { kd = types::CTY_MUTREF; nm = "&mut "; }
+        // Keep the reference spelling in the substituted type name; using the
+        // bare inner name made `Maybe<&T>` collide with `Maybe<T>` (duplicate
+        // LLVM type definitions with different payloads).
+        return types::new_type(&mut c.types, kd,
+            concat3(nm, types::tname(&c.types, inner), ""), inner, 0);
     }
     if (n.kind == node::AST_TYPE_SLICE) {
         let inner = subst_type(c, n.a, params, args);
@@ -1813,8 +1834,8 @@ fn instantiate_type(c: &mut Checker, ti: i32, at: i32, args: &vec::Vec<i32>) -> 
     // it; leaving it 0 made Vec<T> element size 0.
     if (concrete.len() == 1) { types::set_a(&mut c.types, inst, *concrete.get(0)); }
     // Record for reuse.
-    let mut iname_s: str::String = str::String::make(); iname_s.push(iname);
-    let mut base_s: str::String = str::String::make(); base_s.push(base_name);
+    let mut iname_s: string::String = string::String::make(); iname_s.push(iname);
+    let mut base_s: string::String = string::String::make(); base_s.push(base_name);
     c.inst_names.push(iname_s);
     c.inst_bases.push(base_s);
     c.inst_ids.push(inst);
@@ -1897,7 +1918,7 @@ fn instantiate_type(c: &mut Checker, ti: i32, at: i32, args: &vec::Vec<i32>) -> 
 // The mangled spelling of a type in an instance name. Every illegal
 // character maps to a distinct letter, so `&[i32]` and `i32` cannot collide.
 fn mangle_ty(c: &Checker, ty: i32) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     let d = types::tname(&c.types, ty);
     let b = d.as_bytes();
     let mut i: usize = 0;
@@ -1917,7 +1938,7 @@ fn mangle_ty(c: &Checker, ty: i32) -> &str {
 }
 
 fn instance_name(c: &mut Checker, tmpl: i32, args: &vec::Vec<i32>) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(node::get(&c.nodes, tmpl).sval);
     let mut i: usize = 0;
     while (i < args.len()) {
@@ -1938,7 +1959,7 @@ fn err_legacy_output(c: &mut Checker, at: i32, name: &str) -> bool {
         && name != "format") {
         return false;
     }
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("Write `#");
     s.push(name);
     s.push("(...)`; the output functions are library macros now.");
@@ -2094,7 +2115,7 @@ fn check_path(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
         }
         if ((kind == SK_LET || kind == SK_PARAM) && c.syms.get(sym as usize).init == 0
             && c.in_place == 0) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`"); s.push(name); s.push("` is used before it is initialized");
             add_diag(c, "INIT-01", "use of uninitialized value", s.as_str(), h);
         }
@@ -2138,7 +2159,7 @@ fn check_binary(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
         let mut need: &str = "ord";
         if (op == "==" || op == "!=") { need = "eq"; }
         if (op != "&&" && op != "||" && !satisfies_builtin(&*c, lt, need)) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`");
             s.push(types::tname(&c.types, lt));
             s.push("` does not have bound `");
@@ -2161,7 +2182,8 @@ fn check_binary(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
             return types::TY_INVALID;
         }
         if (op == "<<" || op == ">>") {
-            if (!types::is_integer(l2) && !types::is_untyped_lit(lt)) {
+            if (!types::is_integer(l2) && !types::is_untyped_lit(lt)
+                && !types::is_genparam(&c.types, l2)) {
                 add_diag(c, "TYPE-01", "cannot shift a non-integer",
                          "Only integer types can be shifted.", n.a);
                 return types::TY_INVALID;
@@ -2343,7 +2365,7 @@ fn check_index_nd(c: &mut Checker, h: i32, n: &node::Node, base: i32) -> i32 {
     let rank = types::nd_rank(&c.types, base);
     let leaf = types::nd_leaf(&c.types, base);
     if ((idxs.len() as i32) != rank) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("this value has ");
         s.push_i64(rank as i64);
         s.push(" dimension(s), so it takes ");
@@ -3645,7 +3667,7 @@ fn format_expr_stmt(c: &mut Checker, value: i32) -> i32 {
 fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
                         operand: i32, ty: i32, style: i64, width: i64,
                         precision: i64, zero: bool) -> i32 {
-    let mut name = str::String::make();
+    let mut name = string::String::make();
     name.push("$format_integer_");
     name.push_i64(h as i64);
     let path = node::new_node(&mut c.nodes, node::AST_PATH);
@@ -3696,7 +3718,7 @@ fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
     let split_sign = zero && width > 0 && !is_text && ty != types::TY_CHAR && types::is_signed(ty);
     if (width > 0) {
         // Stream padding directly; width can exceed the fixed digit buffer.
-        let mut count_name = str::String::make();
+        let mut count_name = string::String::make();
         count_name.push("$format_width_");
         count_name.push_i64(h as i64);
         let length_local = node::new_node(&mut c.nodes, node::AST_PATH);
@@ -3795,7 +3817,7 @@ fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
 fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
                       operand: i32, ty: i32, width: i64,
                       precision: i64, zero: bool) -> i32 {
-    let mut name = str::String::make();
+    let mut name = string::String::make();
     name.push("$format_float_");
     name.push_i64(h as i64);
     let mut value = operand;
@@ -3844,7 +3866,7 @@ fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
             node::set_b(&mut c.nodes, sum, extra_node);
             initial = sum;
         }
-        let mut count_name = str::String::make();
+        let mut count_name = string::String::make();
         count_name.push("$format_width_");
         count_name.push_i64(h as i64);
         let count = node::new_node(&mut c.nodes, node::AST_LET);
@@ -3905,7 +3927,7 @@ fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
     let write = format_sink_call(c, n, "write_str", final_view);
     node::push_kid(&mut c.nodes, block, format_expr_stmt(c, write));
     if (extra > 0) {
-        let mut extra_name = str::String::make();
+        let mut extra_name = string::String::make();
         extra_name.push("$format_extra_");
         extra_name.push_i64(h as i64);
         let start_count = node::new_node(&mut c.nodes, node::AST_INT_LIT);
@@ -4003,13 +4025,13 @@ fn format_utf8_guard(c: &mut Checker, text_name: &str) -> i32 {
 // validated Unicode segment to the sink without allocating a second string.
 fn lower_format_string_debug(c: &mut Checker, h: i32, n: &node::Node,
                              operand: i32) -> i32 {
-    let mut at_name = str::String::make();
+    let mut at_name = string::String::make();
     at_name.push("$format_text_at_");
     at_name.push_i64(h as i64);
-    let mut part_name = str::String::make();
+    let mut part_name = string::String::make();
     part_name.push("$format_text_part_");
     part_name.push_i64(h as i64);
-    let mut text_name = str::String::make();
+    let mut text_name = string::String::make();
     text_name.push("$format_text_");
     text_name.push_i64(h as i64);
     let sink = node::get(&c.nodes, n.a).a;
@@ -4270,7 +4292,7 @@ fn check_call(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
         if (ct != types::TY_INVALID && types::is_fn(&c.types, ct)) {
             return check_fn_ptr_call(c, h, ct, &n.kids);
         }
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         let mut shown: i32 = ct;
         if (shown == types::TY_INVALID) { shown = types::TY_UNIT; }
         s.push("`");
@@ -4450,7 +4472,7 @@ fn check_array_lit(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
             stamp_lits(c, *n.kids.get(i2), et);
             i2 += 1;
         }
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("[");
         s.push(types::tname(&c.types, et));
         s.push("; ");
@@ -4509,6 +4531,17 @@ fn check_as(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
     if (types::is_float(from) && types::is_float(to)) { return to; }
     if (types::is_integer(from) && types::is_float(to)) { return to; }
     if (types::is_float(from) && types::is_integer(to)) { return to; }
+    // Inside a generic template body, the concrete types are only known at
+    // instantiation; allow numeric casts involving a generic parameter and
+    // let the instantiated clone re-check with concrete types.
+    let from_num = types::is_genparam(&c.types, from)
+        || types::is_integer(from) || types::is_float(from);
+    let to_num = types::is_genparam(&c.types, to)
+        || types::is_integer(to) || types::is_float(to);
+    if ((types::is_genparam(&c.types, from) || types::is_genparam(&c.types, to))
+        && from_num && to_num) {
+        return to;
+    }
     if (types::is_ref(&c.types, from) && types::is_ptr(&c.types, to)) { return to; }
     if (types::is_ptr(&c.types, from) && types::is_integer(to)) {
         if (c.unchecked_depth == 0) { err_needs_unchecked(c, h, "casting a raw pointer to an integer"); }
@@ -4742,8 +4775,8 @@ fn macro_accepts_block(arg: &node::Node) -> bool {
     return arg.sval == "block";
 }
 
-fn macro_param_desc(c: &Checker, mh: i32) -> str::String {
-    let mut s: str::String = str::String::make();
+fn macro_param_desc(c: &Checker, mh: i32) -> string::String {
+    let mut s: string::String = string::String::make();
     let m = node::get(&c.nodes, mh);
     let mut i: usize = 0;
     while (i < m.kids.len()) {
@@ -4771,7 +4804,7 @@ fn macro_arg_problem(c: &Checker, arg: &node::Node, kind: &str) -> bool {
 fn register_macro(c: &mut Checker, h: i32) {
     let n = node::get(&c.nodes, h);
     if (find_macro(&*c, n.sval) >= 0) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("the macro `");
         s.push(n.sval);
         s.push("` is already declared in this scope");
@@ -4782,7 +4815,7 @@ fn register_macro(c: &mut Checker, h: i32) {
     while (i < n.kids.len()) {
         let p = node::get(&c.nodes, *n.kids.get(i));
         if ((p.ival & 1) != 0 && i + 1 != n.kids.len()) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("the pack `");
             s.push(p.sval);
             s.push("...` must be the last parameter");
@@ -4794,7 +4827,7 @@ fn register_macro(c: &mut Checker, h: i32) {
         while (j < i) {
             let q = node::get(&c.nodes, *n.kids.get(j));
             if (q.sval == p.sval) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("the parameter `");
                 s.push(p.sval);
                 s.push("` is already used in this macro");
@@ -4816,7 +4849,7 @@ fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
     let n = node::get(&c.nodes, h);
     let mh = find_macro(&*c, n.sval);
     if (mh < 0) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("no macro named `");
         s.push(n.sval);
         s.push("` in scope");
@@ -4835,7 +4868,7 @@ fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
     let argc = n.kids.len();
     let mut bad = false;
     if ((has_pack && argc < fixed) || (!has_pack && argc != fixed)) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("macro `");
         s.push(n.sval);
         s.push("` takes ");
@@ -4868,7 +4901,7 @@ fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
             // a pack. Being merely the last parameter is not enough: an
             // ordinary `macro m(a: expr)` must not accept `#m(1...)`.
             if (spread && (p.ival & 1) == 0) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("only a `...` pack parameter accepts a spread argument; argument ");
                 s.push_i64(i as i64 + 1);
                 s.push(" to `#");
@@ -4880,7 +4913,7 @@ fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
                 break;
             }
             if (macro_arg_problem(&*c, &arg, p.sfx)) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("argument ");
                 s.push_i64(i as i64 + 1);
                 s.push(" to `#");
@@ -4907,7 +4940,7 @@ fn check_macro_call(c: &mut Checker, h: i32, stmt_pos: i32) -> i32 {
     }
     let yields = (m.ival & 2) != 0;
     if (!bad && !yields && stmt_pos == 0) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("`#");
         s.push(n.sval);
         s.push("(...)` returns no value, so it cannot be used inside an expression; call it as `#");
@@ -5225,7 +5258,7 @@ fn build_instance(c: &mut Checker, tmpl: i32, concrete: &vec::Vec<i32>) -> i32 {
 }
 
 fn instance_fn_name(c: &mut Checker, tmpl: i32, args: &vec::Vec<i32>) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(node::get(&c.nodes, tmpl).sval);
     let mut i: usize = 0;
     while (i < args.len()) {
@@ -5263,7 +5296,7 @@ fn infer_fn(c: &mut Checker, ti: i32, at: i32, args: &vec::Vec<i32>) -> i32 {
     i = 0;
     while (i < nparams) {
         if (*slots.get(i) == 0) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("cannot infer `");
             s.push(names.at(i));
             s.push("` for `");
@@ -5326,7 +5359,7 @@ fn check_place_mut(c: &mut Checker, h: i32) {
         if (types::is_ndview(&c.types, sty) && types::ndview_mut(&c.types, sty) != 0) { return; }
         if (c.syms.get(sym as usize).mutbl == 0
             && (sk == SK_LET || sk == SK_PARAM || sk == SK_SELF)) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("cannot assign to `");
             s.push(n.sval);
             s.push("`: it is not declared `mut`");
@@ -6036,14 +6069,14 @@ fn check_stmt(c: &mut Checker, h: i32) {
         if (!saw_default) {
             if (types::is_enum(&c.types, st)) {
                 if (seen.len() < types::member_count(&c.types, st)) {
-                    let mut msg: str::String = str::String::make();
+                    let mut msg: string::String = string::String::make();
                     msg.push("`switch` on `");
                     msg.push(types::tname(&c.types, st));
                     msg.push("` needs a `default` arm (or every variant)");
                     add_diag(c, "CASE-01", "non-exhaustive switch", msg.as_str(), h);
                 }
             } else {
-                let mut msg: str::String = str::String::make();
+                let mut msg: string::String = string::String::make();
                 msg.push("`switch` on `");
                 msg.push(types::tname(&c.types, st));
                 msg.push("` needs a `default` arm");
@@ -6120,7 +6153,7 @@ fn check_stmt(c: &mut Checker, h: i32) {
         }
         let span = block_lines(&*c, n.a);
         if (span > 10) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("this `unchecked` block is ");
             s.push_i64(span as i64);
             s.push(" lines long; keep only the risky operations inside it");
@@ -6427,7 +6460,7 @@ fn register_extern(c: &mut Checker, h: i32) {
     }
     // FFI: only the C ABI is implemented (§6.8).
     if (n.abi != "C") {
-        let mut msg: str::String = str::String::make();
+        let mut msg: string::String = string::String::make();
         msg.push("the ABI `"); msg.push(n.abi); msg.push("` is not supported");
         add_diag(c, "FFI-01", "unknown ABI", msg.as_str(), h);
     }
@@ -6440,7 +6473,7 @@ fn register_extern(c: &mut Checker, h: i32) {
             add_diag(c, "TYPE-02", "not an FFI type",
                      "a foreign function cannot have a `self` parameter", p);
         } else if (!ffi_ty_ok(&*c, pt.ty)) {
-            let mut msg: str::String = str::String::make();
+            let mut msg: string::String = string::String::make();
             msg.push("parameter `"); msg.push(pt.sval);
             msg.push("`: `"); msg.push(types::tname(&c.types, pt.ty));
             msg.push("` cannot cross the C boundary");
@@ -6468,6 +6501,9 @@ fn const_expr_ok(c: &Checker, h: i32) -> bool {
         if (n.a >= 0 && !const_expr_ok(c, n.a)) { return false; }
         if (n.b >= 0 && !const_expr_ok(c, n.b)) { return false; }
         return true;
+    }
+    if (n.kind == node::AST_AS) {
+        return n.a >= 0 && const_expr_ok(c, n.a);
     }
     if (n.kind == node::AST_PATH) {
         // A bare path may name a constant, including one from another module.
@@ -6560,9 +6596,9 @@ fn register_methods(c: &mut Checker, h: i32) {
             let mname = fnode.sfx;
             node::put(&mut c.nodes, f, fnode);
             c.gtmpls.push(f);
-            let mut b: str::String = str::String::make(); b.push(n.sval);
+            let mut b: string::String = string::String::make(); b.push(n.sval);
             c.gtbases.push(b);
-            let mut nm: str::String = str::String::make(); nm.push(mname);
+            let mut nm: string::String = string::String::make(); nm.push(mname);
             c.gtnames.push(nm);
             c.gtblks.push(h);
             i += 1;

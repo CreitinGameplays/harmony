@@ -1,10 +1,16 @@
-// library/core/trap.hr — the freestanding trap hook contract.
+// library/core/trap.hr — the trap hook contract.
+//
+// Boundary decision (L0): `trap`, `assert`, `unreachable`, and `exit` remain
+// compiler/runtime builtins because they capture the caller's source location
+// and lower to the runtime trap bridge. The data types and hook contract below
+// are ordinary library code: `TrapCode`/`Location` are plain `copy` types and
+// a freestanding program supplies `on_trap(code, loc) -> never` (missing it is
+// a TRAP-01 stop). The compiler preloads this module in freestanding mode, so
+// `trap::TrapCode` and `trap::Location` are in scope.
 //
 // Bounds, overflow, div-by-zero, and shift checks stay active on bare metal.
 // Instead of the hosted runtime's stderr printer, a freestanding program
-// defines `on_trap(code: trap::TrapCode, loc: trap::Location) -> never`
-// (missing it is a TRAP-01 stop). The compiler preloads this module in
-// freestanding mode, so `trap::TrapCode` and `trap::Location` are in scope.
+// defines `on_trap(...)`.
 export copy enum TrapCode {
     Index,
     Slice,
@@ -44,4 +50,14 @@ export copy struct Location {
     file: &str;
     line: u32;
     col: u32;
+}
+
+methods Location {
+    export fn empty() -> Location {
+        return Location { .file = "", .line = 0u32, .col = 0u32 };
+    }
+
+    export fn is_known(&self) -> bool {
+        return self.line > 0u32;
+    }
 }

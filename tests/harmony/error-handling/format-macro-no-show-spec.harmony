@@ -1,13 +1,14 @@
 // WANT: FMT-01
 import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 struct Value {}
 methods Value {
-    fn show(&self, sink: &mut str::String) { sink.write_str("value"); }
+    fn show(&self, sink: &mut string::String) { sink.write_str("value"); }
 }
 
 fn main() {
-    let mut out = str::String::make();
+    let mut out = string::String::make();
     #fmt::write(&mut out, "{?}", Value {});
 }

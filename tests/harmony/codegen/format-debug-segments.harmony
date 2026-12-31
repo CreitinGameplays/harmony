@@ -1,10 +1,11 @@
 // EXPECT: 0
 import "../../../library/core/fmt_debug.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 fn main() -> i32 {
     let input = "a\"\\\0\t\n\r\u{1}\u{1f}\u{7f}é€🦀";
-    let mut out = str::String::make();
+    let mut out = string::String::make();
     out.write_str("\"");
     let mut at: usize = 0;
     while (at < input.len()) {

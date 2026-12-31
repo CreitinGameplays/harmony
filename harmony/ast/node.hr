@@ -10,8 +10,8 @@
 //
 // Nodes live in the compiler's arena and are never freed individually (a
 // compile is short-lived). Child lists grow by doubling -- no fixed cap.
-import "../../library/core/mem.hr";
-import "../../library/core/vec.hr";
+import "../../harmony/driver/arena.hr";
+import "../../library/alloc/vec.hr";
 
 // Node kinds, grouped with gaps so new kinds slot in without renumbering.
 // These are the *same* numbers as harmony-base's AST_* constants; keeping

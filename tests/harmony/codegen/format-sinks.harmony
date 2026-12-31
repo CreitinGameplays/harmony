@@ -1,10 +1,11 @@
 // EXPECT: 0
 // EXPECT-OUT: stdout sink
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 import "../../../library/std/io.hr";
 
 fn main() -> i32 {
-    let mut text = str::String::make();
+    let mut text = string::String::make();
     text.write_str("héllo");
     text.write_byte(10u8);
     if (text.as_str() != "héllo\n") { return 1; }

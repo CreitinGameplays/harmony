@@ -1,134 +1,57 @@
-// library/core/mem.hr — the compiler's allocation substrate.
+// library/core/mem.hr — allocation-free memory and ownership helpers.
 //
-// `library/core` is the freestanding core (AGENTS.md): no OS, no allocator of
-// its own. The arena here is the shape `harmony` (the self-hosted compiler)
-// allocates *everything* through — tokens, AST nodes, IR buffers, strings —
-// because a compile is short-lived and nothing is individually freed: bump
-// chunks from `alloc<T>` (the §13.5 runtime hook), never released until exit.
+// `library/core` is the freestanding core: no OS, no allocator, no runtime
+// dependency. The compiler's bump arena is compiler-internal
+// (`harmony/driver/arena.hr`); owned collections live under `library/alloc`.
 //
-// Design (mirrors harmony-base's arena in bootstrap/harmony-base/util.c2, but
-// chunk-list shaped so there is no fixed ceiling):
+// Provided here:
+//   * `swap` / `replace` — ownership transfers through a mutable place
+//     (prelude re-exports these under the `prelude::` namespace too),
+//   * `align_up` / `align8` / `is_aligned` — alignment arithmetic,
+//   * `size_of<T>` — sizeof as an ordinary generic wrapper.
 //
-//   Arena -> first chunk -> ... -> last chunk (each: prev, cap, used)
-//   align 8, bump upward, spill to a double-size chunk when full.
-//
-// `library/alloc` provides the real allocator hook later; core only depends
-// on the `alloc<T>`/`dealloc<T>` intrinsics the compiler already provides.
+// `drop<T>` / `leak<T>` stay compiler/runtime intrinsics: they need move/drop
+// elaboration for an abstract `T` and cannot be written as library code until
+// monomorphized drop glue exists (see docs/harmony.md §19.8.2).
 
-// ---------------------------------------------------------------------------
-// Arena.
-// ---------------------------------------------------------------------------
-export struct Chunk {
-    prev: raw mut Chunk;   // the older chunk (null for the first)
-    cap: usize;            // usable bytes in this chunk
-    used: usize;           // bytes handed out so far
-    // The chunk's bytes follow the header, 8-byte aligned.
+// Exchanges two mutable places through one small raw block.
+export fn swap<T>(a: &mut T, b: &mut T) {
+    unchecked("callers pass two live, disjoint mutable places") {
+        let tmp: T = *a;
+        *a = *b;
+        *b = tmp;
+    }
 }
 
-export struct Arena {
-    cur: raw mut Chunk;    // the chunk being bumped (null = empty)
+// Replaces a place's value and returns the old one in one ownership transfer.
+export fn replace<T>(dst: &mut T, fresh: T) -> T {
+    unchecked("dst is a live mutable place; fresh is owned by this call") {
+        let old: T = *dst;
+        *dst = fresh;
+        return old;
+    }
 }
 
-const ALIGN: usize = 8;
+// The size in bytes of a type (the `sizeof` intrinsic wrapped as a generic).
+export fn size_of<T>() -> usize {
+    return sizeof(T);
+}
+
+// Rounds `n` up to the next multiple of `align` (must be non-zero).
+export fn align_up(n: usize, align: usize) -> usize {
+    if (align <= 1usize) { return n; }
+    let rem = n % align;
+    if (rem == 0usize) { return n; }
+    return n + (align - rem);
+}
 
 // Rounds `n` up to the next multiple of 8.
 export fn align8(n: usize) -> usize {
-    // `~` is bitwise not (the `!` operator is logical, bool-only).
-    return (n + (ALIGN - 1)) & ~(ALIGN - 1);
+    return align_up(n, 8usize);
 }
 
-// The byte area of `c` (just past the header).
-fn chunk_bytes(c: raw mut Chunk) -> raw mut u8 {
-    unchecked("the header is a fixed-size struct; the bytes follow it") {
-        return (c as usize + sizeof(Chunk)) as raw mut u8;
-    }
-}
-
-// Allocates a fresh chunk of `cap` usable bytes and links it as current.
-fn arena_grow(a: &mut Arena, cap: usize) {
-    let mut total: usize = 0;
-    let mut c: raw mut Chunk = Raw::null<Chunk>();
-    total = align8(sizeof(Chunk)) + cap;
-    unchecked("one block holds the header and the bytes") {
-        c = alloc<u8>(total) as raw mut Chunk;
-    }
-    unchecked("a fresh chunk is empty") {
-        (*c).prev = a.cur;
-        (*c).cap = cap;
-        (*c).used = 0;
-    }
-    a.cur = c;
-}
-
-// Bump-allocates `n` bytes (8-aligned) and returns them as `raw mut u8`.
-// `n` must not be 0.
-export fn arena_raw(a: &mut Arena, n: usize) -> raw mut u8 {
-    let mut want: usize = 0;
-    let mut c: raw mut Chunk = Raw::null<Chunk>();
-    want = align8(n);
-    c = a.cur;
-    // Grow when the current chunk cannot serve the request. The header is
-    // valid whenever `c` is non-null, so the promise is local and short.
-    let mut need_grow = true;
-    unchecked("c is null or an arena chunk whose header is alive") {
-        need_grow = c.is_null() || (*c).cap - (*c).used < want;
-    }
-    if (need_grow) {
-        let mut nc: usize = 0;
-        nc = 65536;
-        if (want > nc) { nc = want; }
-        arena_grow(a, nc);
-        c = a.cur;
-    }
-    unchecked("the bump stays inside this chunk by construction") {
-        let p: raw mut u8 = chunk_bytes(c).plus((*c).used);
-        (*c).used += want;
-        return p;
-    }
-}
-
-// Bump-allocates one `T`. Returns the pointer; the caller writes it.
-export fn arena_slot<T>(a: &mut Arena) -> raw mut T {
-    unchecked("the arena bump provides the storage for one T") {
-        return arena_raw(a, sizeof(T)) as raw mut T;
-    }
-}
-
-// Copies `s` (NUL-terminated view into source bytes) into the arena and
-// returns it as a `&str`. The bytes are copied, so the source may be
-// temporary. The copied text is *not* NUL-terminated (a `&str` carries its
-// length; the bytes are a snapshot, not a C string).
-export fn arena_str(a: &mut Arena, s: &str) -> &str {
-    let mut p: raw mut u8 = Raw::null<u8>();
-    unchecked("copy the text bytes into the arena") {
-        p = arena_raw(a, s.len());
-        let src = s.as_bytes();
-        for (i : 0..s.len()) {
-            p.plus(i).write(src[i]);
-        }
-    }
-    let mut out: &str = "?";
-    unchecked("the copied bytes are exactly the source text") {
-        out = str::from_parts(p, s.len());
-    }
-    return out;
-}
-
-// Copies a byte slice into the arena and returns it as a `&str`. Used for a
-// lexer's *cooked* literal bytes: a string literal's decoded value is not a
-// slice of the source (escapes expand), so it must outlive the scratch buffer
-// that decoded it.
-export fn arena_bytes(a: &mut Arena, bytes: &[u8]) -> &str {
-    let mut p: raw mut u8 = Raw::null<u8>();
-    unchecked("copy the decoded bytes into the arena") {
-        p = arena_raw(a, bytes.len());
-        for (i : 0..bytes.len()) {
-            p.plus(i).write(bytes[i]);
-        }
-    }
-    let mut out: &str = "?";
-    unchecked("the bytes came from a decoded UTF-8 literal") {
-        out = str::from_parts(p, bytes.len());
-    }
-    return out;
+// True when `n` is a multiple of `align` (align must be non-zero).
+export fn is_aligned(n: usize, align: usize) -> bool {
+    if (align == 0usize) { return n == 0usize; }
+    return n % align == 0usize;
 }

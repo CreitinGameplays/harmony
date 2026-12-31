@@ -13,17 +13,18 @@
 // stream as the documented token model, and a token-level test can now see
 // `#` and `...` without going through the parser.
 import "../../library/core/str.hr";
+import "../../library/alloc/string.hr";
 import "token.hr";
 import "ctx.hr";
 
-fn hex_byte(out: &mut str::String, c: u8) {
+fn hex_byte(out: &mut string::String, c: u8) {
     let digits = "0123456789abcdef";
     let b = digits.as_bytes();
     out.push_byte(b[((c / 16u8) & 15u8) as usize]);
     out.push_byte(b[(c & 15u8) as usize]);
 }
 
-fn escaped(out: &mut str::String, s: &str) {
+fn escaped(out: &mut string::String, s: &str) {
     out.push("\"");
     let b = s.as_bytes();
     let mut i: usize = 0;
@@ -50,8 +51,8 @@ fn escaped(out: &mut str::String, s: &str) {
 }
 
 // Renders the scanned stream. The caller has already scanned `lx`.
-export fn tokens(lx: &ctx::Ctx) -> str::String {
-    let mut out: str::String = str::String::make();
+export fn tokens(lx: &ctx::Ctx) -> string::String {
+    let mut out: string::String = string::String::make();
     let mut i: usize = 0;
     while (i < lx.toks.len()) {
         let t = *lx.toks.get(i);

@@ -1,0 +1,70 @@
+// library/core/range.hr — ordinary Range / RangeInclusive iterator structs.
+//
+// Range syntax (`a..b`, `a..=b`) is handled directly by the compiler in v1 for
+// `for`, indexing, ND views, and patterns; these structs are the library
+// lowering targets for explicit range values and implement the standard
+// `next(&mut self) -> Maybe<T>` iteration protocol.
+export struct Range<T> {
+    start: T;
+    end: T;
+}
+
+export struct RangeInclusive<T> {
+    start: T;
+    end: T;
+    done: bool;
+}
+
+// Construct a half-open range `[start, end)`.
+export fn half_open<T>(start: T, end: T) -> Range<T> {
+    return Range<T> { .start = start, .end = end };
+}
+
+// Construct an inclusive range `[start, end]`.
+export fn inclusive<T>(start: T, end: T) -> RangeInclusive<T> {
+    return RangeInclusive<T> { .start = start, .end = end, .done = false };
+}
+
+methods<T: copy + ord> Range<T> {
+    export fn make(start: T, end: T) -> Range<T> {
+        return Range<T> { .start = start, .end = end };
+    }
+
+    export fn is_empty(&self) -> bool {
+        return !(self.start < self.end);
+    }
+
+    export fn next(&mut self) -> Maybe<T> {
+        if (!(self.start < self.end)) { return Empty; }
+        let v = self.start;
+        self.start = self.start + (1 as T);
+        return Has(v);
+    }
+}
+
+methods<T: copy + ord> RangeInclusive<T> {
+    export fn make(start: T, end: T) -> RangeInclusive<T> {
+        return RangeInclusive<T> { .start = start, .end = end, .done = false };
+    }
+
+    export fn is_empty(&self) -> bool {
+        if (self.done) { return true; }
+        return self.start > self.end;
+    }
+
+    export fn next(&mut self) -> Maybe<T> {
+        if (self.done) { return Empty; }
+        if (self.start > self.end) {
+            self.done = true;
+            return Empty;
+        }
+        let v = self.start;
+        // Mark done before incrementing so the maximum value never overflows.
+        if (!(self.start < self.end)) {
+            self.done = true;
+        } else {
+            self.start = self.start + (1 as T);
+        }
+        return Has(v);
+    }
+}

@@ -7,8 +7,9 @@
 //
 // Comments are copied from the gaps between tokens, trimmed and re-indented;
 // they are never interpreted, so a formatting run cannot change the program.
-import "../../library/core/mem.hr";
+import "../../harmony/driver/arena.hr";
 import "../../library/core/str.hr";
+import "../../library/alloc/string.hr";
 import "../lexer/token.hr";
 import "../lexer/ctx.hr";
 import "../lexer/scan.hr";
@@ -68,14 +69,14 @@ fn call_paren(t: &str, prev: &str, prev_word: bool) -> bool {
     return prev_word || prev == ")" || prev == "]";
 }
 
-fn indent(out: &mut str::String, level: i32) {
+fn indent(out: &mut string::String, level: i32) {
     let mut i: i32 = 0;
     while (i < level) { out.push("    "); i += 1; }
 }
 
 // Copies any comment lines in `src[from..to]` as trimmed, indented lines.
 // Whitespace-only gaps do not produce output.
-fn gap(out: &mut str::String, src: &str, from: usize, to: usize,
+fn gap(out: &mut string::String, src: &str, from: usize, to: usize,
        level: i32, at_start: &mut bool) {
     if (to <= from || to > src.len()) { return; }
     let text = str::slice(src, from, to);
@@ -101,11 +102,11 @@ fn gap(out: &mut str::String, src: &str, from: usize, to: usize,
 
 // `scan` reports malformed source as diagnostics; the formatter still prints
 // the tokens it recovered so editors can show the partial result.
-export fn format(src: &str, path: &str) -> str::String {
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+export fn format(src: &str, path: &str) -> string::String {
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut lx: ctx::Ctx = ctx::make(src, path);
     scan::scan(&mut lx, &mut arena);
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     let mut level: i32 = 0;
     let mut at_start = true;
     let mut prev: &str = "";

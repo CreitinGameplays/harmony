@@ -1,6 +1,164 @@
+// library/alloc/string.hr — owned, growable UTF-8 text (allocation-backed).
+//
+// `String` owns a `Vec<u8>` and promises valid UTF-8 at its public boundary;
+// the raw byte helpers accept arbitrary bytes and stay explicit. This module
+// requires an allocator but has no OS dependency.
 import "../core/str.hr";
 import "../core/fmt.hr";
+import "vec.hr";
+
+export struct String {
+    bytes: vec::Vec<u8>;
+}
+
+methods String {
+    export fn make() -> String {
+        return String { .bytes = vec::Vec<u8>::make() };
+    }
+
+    export fn len(&self) -> usize { return self.bytes.len(); }
+    export fn is_empty(&self) -> bool { return self.bytes.len() == 0; }
+    export fn byte_at(&self, i: usize) -> u8 { return *self.bytes.get(i); }
+    export fn clear(&mut self) { self.bytes.clear(); }
+    export fn release(&mut self) { self.bytes.release(); }
+
+    // Inserts `s` at byte offset `at`, shifting the tail in place. Used by the
+    // LLVM emitter to hoist drop-flag allocas into a function's entry block
+    // without rebuilding (and reallocating) the whole module text per function.
+    export fn insert(&mut self, at: usize, s: &str) {
+        let add = s.len();
+        if (add == 0) { return; }
+        let old = self.bytes.len();
+        self.bytes.reserve(old + add);
+        self.bytes.set_len(old + add);
+        let mut i: usize = old;
+        while (i > at) {
+            i -= 1;
+            let b = *self.bytes.get(i);
+            self.bytes.set(i + add, b);
+        }
+        let src = s.as_bytes();
+        let mut j: usize = 0;
+        while (j < add) {
+            self.bytes.set(at + j, src[j]);
+            j += 1;
+        }
+    }
+
+    // A `&str` view of the current contents. `self` is shared, so the view
+    // cannot outlive a mutation by the borrow rules once they land (M3).
+    export fn as_str(&self) -> &str {
+        if (self.bytes.len() == 0) { return ""; }
+        unchecked("the bytes are valid UTF-8 by construction (see push_byte)") {
+            return str::from_parts(self.bytes.get_unchecked(0) as raw u8,
+                                   self.bytes.len());
+        }
+    }
+
+    // Appends one byte. The `String` buffer is a raw byte vector, so all 256
+    // values are accepted: UTF-8 text is appended byte by byte. Restricting
+    // this to ASCII would silently drop non-ASCII text.
+    export fn push_byte(&mut self, b: u8) {
+        self.bytes.push(b);
+    }
+
+    export fn push(&mut self, s: &str) {
+        let a = s.as_bytes();
+        let mut i: usize = 0;
+        while (i < s.len()) {
+            self.bytes.push(a[i]);
+            i += 1;
+        }
+    }
+
+    export fn write_str(&mut self, s: &str) {
+        self.push(s);
+    }
+
+    // A lone non-ASCII byte is not valid UTF-8. Use write_str for whole text.
+    export fn write_byte(&mut self, b: u8) {
+        assert(b < 128u8, "String.write_byte requires an ASCII byte");
+        self.push_byte(b);
+    }
+
+    // Appends a decimal integer.
+    export fn push_i64(&mut self, v: i64) {
+        let mut buf: [u8; 24] = [0u8; 24];
+        let mut n: usize = 0;
+        let mut x: i64 = v;
+        let neg = x < 0;
+        if (x == 0) {
+            self.bytes.push(48u8);
+        } else {
+            if (neg) {
+                while (x != 0) {
+                    let d = 0 - (x % 10);
+                    buf[n] = 48u8 + (d as u8);
+                    n += 1;
+                    x = x / 10;
+                }
+            } else {
+                while (x != 0) {
+                    buf[n] = 48u8 + ((x % 10) as u8);
+                    n += 1;
+                    x = x / 10;
+                }
+            }
+            if (neg) { self.bytes.push(45u8); }
+            while (n > 0) {
+                n -= 1;
+                self.bytes.push(buf[n]);
+            }
+        }
+    }
+
+    // Appends an unsigned integer.
+    export fn push_u64(&mut self, v: u64) {
+        let mut buf: [u8; 24] = [0u8; 24];
+        let mut n: usize = 0;
+        let mut x: u64 = v;
+        if (x == 0) {
+            self.bytes.push(48u8);
+            return;
+        }
+        while (x != 0) {
+            buf[n] = 48u8 + ((x % 10u64) as u8);
+            n += 1;
+            x = x / 10u64;
+        }
+        while (n > 0) {
+            n -= 1;
+            self.bytes.push(buf[n]);
+        }
+    }
+
+    // Appends a lowercase hex integer, zero-padded to `width` digits.
+    export fn push_hex(&mut self, v: u64, width: usize) {
+        let mut buf: [u8; 16] = [0u8; 16];
+        let mut n: usize = 0;
+        let mut x: u64 = v;
+        if (x == 0) {
+            buf[0] = 48u8;
+            n = 1;
+        } else {
+            while (x != 0 && n < 16) {
+                let d: u8 = (x % 16u64) as u8;
+                if (d < 10u8) { buf[n] = 48u8 + d; } else { buf[n] = 87u8 + d; }
+                n += 1;
+                x = x / 16u64;
+            }
+        }
+        while (n < width && n < 16) {
+            buf[n] = 48u8;
+            n += 1;
+        }
+        while (n > 0) {
+            n -= 1;
+            self.bytes.push(buf[n]);
+        }
+    }
+}
 
 export macro format(fmt: code, args: code...) -> expr {
-    return #__format_into(str::String::make(), fmt, args...);
+    return #__format_into(string::String::make(), fmt, args...);
 }

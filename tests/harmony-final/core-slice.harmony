@@ -1,0 +1,140 @@
+// EXPECT: 42
+// library/core/slice.hr — slice helpers, iterators, split, reverse, sort.
+import "../../library/core/slice.hr";
+
+copy struct Rec { key: i32; id: i32; }
+
+fn cmp_key(a: &Rec, b: &Rec) -> i32 {
+    if (a.key < b.key) { return -1; }
+    if (a.key > b.key) { return 1; }
+    return 0;
+}
+
+fn accesses() -> i32 {
+    let arr: [i32; 4] = [10, 20, 30, 40];
+    let s = &arr[..];
+    if (slice::len<i32>(s) != 4usize) { return 1; }
+    if (slice::is_empty<i32>(s)) { return 2; }
+    let empty = &arr[0..0];
+    if (!slice::is_empty<i32>(empty)) { return 3; }
+    if (slice::len<i32>(empty) != 0usize) { return 4; }
+    switch (slice::first<i32>(empty)) { case Has(v): { return 5; } case Empty: { } }
+    switch (slice::last<i32>(empty)) { case Has(v): { return 6; } case Empty: { } }
+    switch (slice::get<i32>(s, 4usize)) { case Has(v): { return 7; } case Empty: { } }
+    let f = slice::first<i32>(s);
+    switch (f) { case Has(v): { if (*v != 10) { return 8; } } case Empty: { return 9; } }
+    let l = slice::last<i32>(s);
+    switch (l) { case Has(v): { if (*v != 40) { return 10; } } case Empty: { return 11; } }
+    let g = slice::get<i32>(s, 2usize);
+    switch (g) { case Has(v): { if (*v != 30) { return 12; } } case Empty: { return 13; } }
+    if (!slice::contains<i32>(s, 20)) { return 14; }
+    if (slice::contains<i32>(s, 99)) { return 15; }
+    return 42;
+}
+
+fn mutable_views() -> i32 {
+    let mut arr: [i32; 4] = [1, 2, 3, 4];
+    let g = slice::get_mut<i32>(&mut arr[..], 1usize);
+    switch (g) {
+        case Has(v): { *v = 20; }
+        case Empty: { return 1; }
+    }
+    if (arr[1] != 20) { return 2; }
+    let bad = slice::get_mut<i32>(&mut arr[..], 4usize);
+    switch (bad) { case Has(v): { return 3; } case Empty: { } }
+
+    let parts = slice::split_at_mut<i32>(&mut arr[..], 2usize);
+    if (parts[0].len() != 2usize || parts[1].len() != 2usize) { return 4; }
+    parts[0][0] = 7;
+    parts[1][1] = 9;
+    if (arr[0] != 7 || arr[3] != 9) { return 5; }
+    let all = slice::split_at_mut<i32>(&mut arr[..], 0usize);
+    if (all[0].len() != 0usize || all[1].len() != 4usize) { return 6; }
+    let full = slice::split_at_mut<i32>(&mut arr[..], 4usize);
+    if (full[0].len() != 4usize || full[1].len() != 0usize) { return 7; }
+
+    let shared = slice::split_at<i32>(&arr[..], 1usize);
+    if (shared[0].len() != 1usize || shared[1].len() != 3usize) { return 8; }
+    if (shared[0][0] != 7 || shared[1][2] != 9) { return 9; }
+    return 42;
+}
+
+fn iterating() -> i32 {
+    let arr: [i32; 5] = [1, 2, 3, 4, 5];
+    let mut it = slice::iter<i32>(&arr[..]);
+    if (it.len() != 5usize) { return 1; }
+    let mut sum: i32 = 0;
+    let mut count: usize = 0;
+    for (v : it) { sum += *v; count += 1; }
+    if (sum != 15 || count != 5usize) { return 2; }
+    // Iterating an empty slice yields nothing.
+    let empty_it = slice::iter<i32>(&arr[0..0]);
+    if (empty_it.len() != 0usize) { return 3; }
+
+    let mut b: [i32; 3] = [1, 2, 3];
+    let mut mit = slice::iter_mut<i32>(&mut b[..]);
+    let mut m = mit.next();
+    while (true) {
+        switch (m) {
+            case Has(v): { *v = *v * 3; m = mit.next(); }
+            case Empty: { break; }
+        }
+    }
+    if (b[0] != 3 || b[1] != 6 || b[2] != 9) { return 4; }
+    return 42;
+}
+
+fn ordering_slices() -> i32 {
+    let mut a: [i32; 0] = [0; 0];
+    slice::reverse<i32>(&mut a[..]);
+    slice::sort<i32>(&mut a[..]);
+    slice::sort_by<i32>(&mut a[..], slice::ascending_i32);
+
+    let mut one: [i32; 1] = [5];
+    slice::reverse<i32>(&mut one[..]);
+    slice::sort<i32>(&mut one[..]);
+    if (one[0] != 5) { return 1; }
+
+    let mut even: [i32; 4] = [1, 2, 3, 4];
+    slice::reverse<i32>(&mut even[..]);
+    if (even[0] != 4 || even[1] != 3 || even[2] != 2 || even[3] != 1) { return 2; }
+    slice::reverse<i32>(&mut even[..]);
+    if (even[0] != 1 || even[3] != 4) { return 3; }
+
+    let mut vals: [i32; 7] = [3, -1, 4, 1, -5, 9, 0];
+    slice::sort<i32>(&mut vals[..]);
+    if (vals[0] != -5 || vals[1] != -1 || vals[2] != 0 || vals[3] != 1) { return 4; }
+    if (vals[4] != 3 || vals[5] != 4 || vals[6] != 9) { return 5; }
+
+    let mut desc: [i32; 5] = [1, 5, 3, 2, 4];
+    slice::sort_by<i32>(&mut desc[..], slice::descending_i32);
+    if (desc[0] != 5 || desc[4] != 1) { return 6; }
+
+    // Stable comparator: equal keys keep input order.
+    let mut recs: [Rec; 5] = [
+        Rec { .key = 2, .id = 0 },
+        Rec { .key = 1, .id = 1 },
+        Rec { .key = 2, .id = 2 },
+        Rec { .key = 1, .id = 3 },
+        Rec { .key = 2, .id = 4 },
+    ];
+    slice::sort_by<Rec>(&mut recs[..], cmp_key);
+    if (recs[0].key != 1 || recs[0].id != 1) { return 7; }
+    if (recs[1].key != 1 || recs[1].id != 3) { return 8; }
+    if (recs[2].key != 2 || recs[2].id != 0) { return 9; }
+    if (recs[3].key != 2 || recs[3].id != 2) { return 10; }
+    if (recs[4].key != 2 || recs[4].id != 4) { return 11; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = accesses();
+    if (a != 42) { return 100 + a; }
+    let b = mutable_views();
+    if (b != 42) { return 200 + b; }
+    let c = iterating();
+    if (c != 42) { return 300 + c; }
+    let d = ordering_slices();
+    if (d != 42) { return 400 + d; }
+    return 42;
+}

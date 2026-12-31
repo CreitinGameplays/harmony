@@ -14,9 +14,11 @@
 // pair; nested references need the M2/M3 ownership work. Raw slots of `&str`
 // yield the element itself and are the correct shape here (like `args()`).
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/fmt.hr";
-import "../../library/core/mem.hr";
+import "../../library/alloc/diagfmt.hr";
+import "../../harmony/driver/arena.hr";
 import "../../harmony/lexer/token.hr";
 import "../../harmony/lexer/ctx.hr";
 import "../../harmony/lexer/scan.hr";
@@ -37,7 +39,7 @@ copy struct ModuleInfo {
 export struct Loaded {
     program: i32;          // merged AST_PROGRAM handle, -1 on failure
     modules: vec::Vec<ModuleInfo>;
-    diags: vec::Vec<fmt::Diag>;
+    diags: vec::Vec<diagfmt::Diag>;
 }
 
 // A growable raw buffer of `&str` (a `StrList`). Keeps the loader independent
@@ -108,7 +110,7 @@ fn base_name(path: &str) -> &str {
         i += 1;
     }
     if (dot == 0 || dot <= start) { dot = path.len(); }
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     i = start;
     while (i < dot) {
         if (ident_char(b[i])) { out.push_byte(b[i]); } else { out.push_byte(95u8); }
@@ -143,7 +145,7 @@ export fn is_absolute(path: &str) -> bool {
 // '/' even when the input came with '\\' or a drive prefix.
 fn normalize(path: &str) -> &str {
     let b = path.as_bytes();
-    let mut root: str::String = str::String::make();
+    let mut root: string::String = string::String::make();
     let mut absolute = false;
     let mut i: usize = 0;
     if (path.len() >= 2 && b[1] == 58u8 && is_alpha(b[0])) {
@@ -183,7 +185,7 @@ fn normalize(path: &str) -> &str {
         segs.push(start);
         lens.push(len);
     }
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     out.push(root.as_str());
     let mut first = true;
     let mut s: usize = 0;
@@ -202,7 +204,7 @@ fn normalize(path: &str) -> &str {
 fn join(dir: &str, path: &str) -> &life(static) str {
     if (is_absolute(path)) { return normalize(path); }
     if (dir == "") { return normalize(path); }
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(dir);
     s.push("/");
     s.push(path);
@@ -231,9 +233,9 @@ fn find_path(infos: &vec::Vec<ModuleInfo>, path: &str) -> i32 {
     return -1;
 }
 
-fn load_error(diags: &mut vec::Vec<fmt::Diag>, code: &str, title: &str,
+fn load_error(diags: &mut vec::Vec<diagfmt::Diag>, code: &str, title: &str,
               summary: &str) {
-    diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+    diags.push(diagfmt::make(code, diagfmt::Severity::Stop, title, summary,
                          "", 0, 0, ""));
 }
 
@@ -252,12 +254,12 @@ fn imports(nodes: &node::Nodes, root: i32) -> StrList {
 
 // The import paths of a parsed module, copied into owned strings so a driver
 // can discover the module graph before handing it to `load`.
-export fn import_names(nodes: &node::Nodes, root: i32) -> vec::Vec<str::String> {
-    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+export fn import_names(nodes: &node::Nodes, root: i32) -> vec::Vec<string::String> {
+    let mut out: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let imps = imports(nodes, root);
     let mut i: usize = 0;
     while (i < imps.len) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push(sl_at(&imps, i));
         out.push(s);
         i += 1;
@@ -303,10 +305,20 @@ fn has_colons(s: &str) -> bool {
 }
 
 fn concat(pre: &str, s: &str) -> &life(static) str {
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     out.push(pre);
     out.push(s);
     return out.as_str();
+}
+
+fn is_builtin_type_name(s: &str) -> bool {
+    if (s == "i8" || s == "i16" || s == "i32" || s == "i64" || s == "isize") {
+        return true;
+    }
+    if (s == "u8" || s == "u16" || s == "u32" || s == "u64" || s == "usize") {
+        return true;
+    }
+    return s == "f32" || s == "f64" || s == "char" || s == "bool" || s == "str";
 }
 
 fn collect_names(nodes: &node::Nodes, root: i32) -> StrList {
@@ -317,7 +329,8 @@ fn collect_names(nodes: &node::Nodes, root: i32) -> StrList {
         let it = node::get(nodes, *rn.kids.get(i));
         if (it.sval != "" && (it.kind == node::AST_STRUCT || it.kind == node::AST_ENUM
             || it.kind == node::AST_CONST || it.kind == node::AST_FN
-            || it.kind == node::AST_METHODS || it.kind == node::AST_MACRO)) {
+            || (it.kind == node::AST_METHODS && !is_builtin_type_name(it.sval))
+            || it.kind == node::AST_MACRO)) {
             sl_push(&mut out, it.sval);
         }
         i += 1;
@@ -494,9 +507,9 @@ fn locate(m: &LineMap, off: usize, out: &mut Loc) {
 
 // ---- parse, expand, merge ------------------------------------------------
 
-fn parse_one(nodes: &mut node::Nodes, arena: &mut mem::Arena,
+fn parse_one(nodes: &mut node::Nodes, arena: &mut arena::Arena,
              src: &str, path: &str, file: i32,
-             diags: &mut vec::Vec<fmt::Diag>) -> i32 {
+             diags: &mut vec::Vec<diagfmt::Diag>) -> i32 {
     let first = node::len(&*nodes);
     let mut lx: ctx::Ctx = ctx::make(src, path);
     scan::scan(&mut lx, arena);
@@ -505,7 +518,7 @@ fn parse_one(nodes: &mut node::Nodes, arena: &mut mem::Arena,
     let mut li: usize = 0;
     while (li < lx.diags.len()) {
         let mut d = *lx.diags.get(li);
-        fmt::set_source(&mut d, src);
+        diagfmt::set_source(&mut d, src);
         diags.push(d);
         li += 1;
     }
@@ -519,7 +532,7 @@ fn parse_one(nodes: &mut node::Nodes, arena: &mut mem::Arena,
         let mut d = *p.diags.get(i);
         // The parser sees tokens, not the source bytes. Give its report the
         // module text now so the pretty renderer can quote the offending line.
-        fmt::set_source(&mut d, src);
+        diagfmt::set_source(&mut d, src);
         diags.push(d);
         i += 1;
     }
@@ -539,10 +552,10 @@ fn parse_one(nodes: &mut node::Nodes, arena: &mut mem::Arena,
     return program;
 }
 
-fn expand(nodes: &mut node::Nodes, arena: &mut mem::Arena,
+fn expand(nodes: &mut node::Nodes, arena: &mut arena::Arena,
           modules: &vec::Vec<Module>, infos: &mut vec::Vec<ModuleInfo>,
           chain: &mut vec::Vec<i32>, idx: usize,
-          diags: &mut vec::Vec<fmt::Diag>) {
+          diags: &mut vec::Vec<diagfmt::Diag>) {
     // Cycle check FIRST: a module already being expanded is a cycle, even
     // though it is also in `infos` (the root is pushed there before its
     // imports are scanned). Checking "already expanded" first skipped the
@@ -604,7 +617,7 @@ fn merge(nodes: &mut node::Nodes, infos: &vec::Vec<ModuleInfo>,
         let info = infos.get(i);
         if (info.path == root_path) { i += 1; continue; }
         let names = collect_names(&*nodes, info.root);
-        let mut pre: str::String = str::String::make();
+        let mut pre: string::String = string::String::make();
         pre.push(info.name);
         pre.push("::");
         let m = node::get(&*nodes, info.root);
@@ -635,13 +648,13 @@ fn merge(nodes: &mut node::Nodes, infos: &vec::Vec<ModuleInfo>,
 
 // `prelude_paths` names modules merged implicitly after the root's own import
 // graph (the prelude macro modules). Duplicate paths are skipped by `expand`.
-export fn load_with_prelude(nodes: &mut node::Nodes, arena: &mut mem::Arena,
+export fn load_with_prelude(nodes: &mut node::Nodes, arena: &mut arena::Arena,
                             modules: &vec::Vec<Module>, root_path: &str,
-                            prelude_paths: &vec::Vec<str::String>) -> Loaded {
+                            prelude_paths: &vec::Vec<string::String>) -> Loaded {
     let l = Loaded {
         .program = -1,
         .modules = vec::Vec<ModuleInfo>::make(),
-        .diags = vec::Vec<fmt::Diag>::make(),
+        .diags = vec::Vec<diagfmt::Diag>::make(),
     };
     let mut root_idx: i32 = -1;
     let mut i: usize = 0;
@@ -684,8 +697,8 @@ export fn load_with_prelude(nodes: &mut node::Nodes, arena: &mut mem::Arena,
 
 // The entry point for explicit imports only. `root_path` is the module named
 // on the "command line".
-export fn load(nodes: &mut node::Nodes, arena: &mut mem::Arena,
+export fn load(nodes: &mut node::Nodes, arena: &mut arena::Arena,
                modules: &vec::Vec<Module>, root_path: &str) -> Loaded {
-    let empty: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let empty: vec::Vec<string::String> = vec::Vec<string::String>::make();
     return load_with_prelude(nodes, arena, modules, root_path, &empty);
 }

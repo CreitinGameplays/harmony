@@ -6,16 +6,17 @@
 // `\n \r \t \\ \" \0 \u{...}`; a string's cooked bytes are copied into the
 // arena so the resulting `&str` outlives the decode scratch buffer.
 import "../../library/core/str.hr";
-import "../../library/core/mem.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../harmony/driver/arena.hr";
+import "../../library/alloc/vec.hr";
 import "token.hr";
 import "ctx.hr";
 
 // Decode one escape at the cursor (which points at `\`). Appends the decoded
 // bytes to `out` and returns true on success. A Unicode scalar is UTF-8
 // encoded; a byte literal caps it at 255.
-fn escape(c: &mut ctx::Ctx, arena: &mut mem::Arena,
-          out: &mut str::String, byte_ctx: bool) -> bool {
+fn escape(c: &mut ctx::Ctx, arena: &mut arena::Arena,
+          out: &mut string::String, byte_ctx: bool) -> bool {
     ctx::bump(c);   // the backslash
     let e = ctx::at(&*c, 0);
     if (e == 110u8) { out.push_byte(10u8); ctx::bump(c); return true; }   // n
@@ -77,13 +78,13 @@ fn escape(c: &mut ctx::Ctx, arena: &mut mem::Arena,
 }
 
 // A char or byte literal. Cursor is at `'` (char) or at `b` (byte).
-export fn quoted_char(c: &mut ctx::Ctx, arena: &mut mem::Arena, is_byte: bool) {
+export fn quoted_char(c: &mut ctx::Ctx, arena: &mut arena::Arena, is_byte: bool) {
     let start = c.pos;
     let line = c.line;
     let col = c.col;
     if (is_byte) { ctx::bump(c); }   // the leading `b`
     ctx::bump(c);                    // the opening quote
-    let mut buf: str::String = str::String::make();
+    let mut buf: string::String = string::String::make();
     while (ctx::at(&*c, 0) != 0u8 && ctx::at(&*c, 0) != 39u8) {
         if (ctx::at(&*c, 0) == 92u8) {
             escape(c, arena, &mut buf, is_byte);
@@ -145,12 +146,12 @@ export fn quoted_char(c: &mut ctx::Ctx, arena: &mut mem::Arena, is_byte: bool) {
 
 // A string literal. The token's text is the *cooked* value (escapes decoded),
 // matching harmony-base's `--dump-tokens`.
-export fn quoted_string(c: &mut ctx::Ctx, arena: &mut mem::Arena) {
+export fn quoted_string(c: &mut ctx::Ctx, arena: &mut arena::Arena) {
     let start = c.pos;
     let line = c.line;
     let col = c.col;
     ctx::bump(c);   // opening quote
-    let mut buf: str::String = str::String::make();
+    let mut buf: string::String = string::String::make();
     while (ctx::at(&*c, 0) != 0u8 && ctx::at(&*c, 0) != 34u8) {
         if (ctx::at(&*c, 0) == 92u8) {
             escape(c, arena, &mut buf, false);

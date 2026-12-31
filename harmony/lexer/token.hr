@@ -12,7 +12,7 @@
 //
 // Every literal's *decoded* value is carried on the token (`ival` / `text`),
 // and `sval` holds the type suffix when one was written (`42u8`, `2.5f32`).
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 
 // Token kinds. The numeric values are private to this compiler (harmony-base's
 // `TOK_*` constants are a different enum and are not compared numerically —

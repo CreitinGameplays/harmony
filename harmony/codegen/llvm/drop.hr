@@ -4,14 +4,15 @@
 // destructor per such type and drives hidden per-local `i1` flags so a value
 // is destroyed exactly once on every CFG exit, including conditional moves.
 import "../../../library/core/str.hr";
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/string.hr";
+import "../../../library/alloc/vec.hr";
 import "../../ast/node.hr";
 import "../../sema/types.hr";
 import "../../sema/check.hr";
 import "context.hr";
 
 export fn symbol(e: &mut context::Emitter, ty: i32) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("@harmony__drop__");
     s.push(context::symbol_name(types::tname(&e.c.types, ty)));
     s.push("_");
@@ -198,7 +199,7 @@ export fn drop_addr(e: &mut context::Emitter, ty: i32, addr: &str) {
         return;
     }
     if (check::has_cleanup(&*e.c, ty)) {
-        let mut args: str::String = str::String::make();
+        let mut args: string::String = string::String::make();
         args.push("ptr "); args.push(addr);
         call_void(e, context::method_symbol(e, ty, "cleanup"), args.as_str());
     }

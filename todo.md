@@ -827,12 +827,13 @@ The full per-module `core`/`alloc`/`std` checklist (inventory, boundaries and
 phases L0–L5) is in `roadmap/library`.
 
 - [x] **Split rule** (§19.8): the compiler keeps syntax/soundness glue and
-      the documented intrinsics; formatting and diagnostic wording live in
-      `library/core/fmt.hr` and `harmony/driver/explain.hr`, the allocator,
-      entry, trap formatting, I/O and stack guard live in `library/runtime/`,
-      and renderers/audit/formatter are driver modules. The prelude helpers
-      that need location or ownership rules stay compiler/runtime intrinsics
-      per §19.8.9; the rest are ordinary library code.
+      the documented intrinsics; formatting helpers live in `library/core/fmt.hr`
+      with diagnostics in `library/alloc/diagfmt.hr` and explain pages in
+      `harmony/driver/explain.hr`; the allocator, entry, trap formatting, I/O
+      and stack guard live in `library/runtime/`; renderers/audit/formatter are
+      driver modules. The prelude helpers that need location or ownership rules
+      stay compiler/runtime intrinsics per §19.8.9; the rest are ordinary
+      library code. `library/core` is now allocation-free and freestanding.
 - [x] Prelude: output is the library macro family `#print`/`#println`/
       `#eprint`/`#eprintln`/`#format` (hosted) and `#write`/`#writeln`
       (freestanding) over `#__format_into`; `trap`, `assert`, `unreachable`,

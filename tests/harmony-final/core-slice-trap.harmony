@@ -1,0 +1,9 @@
+// EXPECT-TRAP: T-SLICE
+// library/core/slice.hr — split_at out of range traps through slice bounds.
+import "../../library/core/slice.hr";
+
+fn main() -> i32 {
+    let arr: [i32; 3] = [1, 2, 3];
+    let parts = slice::split_at<i32>(&arr[..], 4usize);
+    return parts[0].len() as i32;
+}

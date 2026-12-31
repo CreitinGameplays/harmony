@@ -13,10 +13,10 @@
 // The token stream must match harmony-base's `--dump-tokens` byte for byte;
 // tests/harmony-final/tokens/ diff the two on a corpus that covers every
 // token class.
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/str.hr";
 import "../../library/core/fmt.hr";
-import "../../library/core/mem.hr";
+import "../../harmony/driver/arena.hr";
 import "token.hr";
 import "ctx.hr";
 import "lit.hr";
@@ -263,7 +263,7 @@ fn one_byte(c: &mut ctx::Ctx) -> bool {
 // Main entry: scan the whole source into `c.toks`, appending an EOF token.
 // Diagnostics are accumulated in `c.diags`; one bad byte is skipped so a
 // single error does not cascade into hundreds.
-export fn scan(c: &mut ctx::Ctx, arena: &mut mem::Arena) {
+export fn scan(c: &mut ctx::Ctx, arena: &mut arena::Arena) {
     while (ctx::at(&*c, 0) != 0u8) {
         skip_trivia(c);
         if (ctx::at(&*c, 0) == 0u8) { break; }

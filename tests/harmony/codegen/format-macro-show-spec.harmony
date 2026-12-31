@@ -2,11 +2,12 @@
 import "../../../library/core/fmt.hr";
 import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 struct Widget {}
 
 methods Widget {
-    fn show_spec(&self, sink: &mut str::String, spec: fmt::FmtSpec) {
+    fn show_spec(&self, sink: &mut string::String, spec: fmt::FmtSpec) {
         switch (spec.style) {
             case Debug: { sink.write_str("D"); }
             case Hex: { sink.write_str("x"); }
@@ -28,19 +29,19 @@ methods Widget {
     }
 }
 
-fn make_widget(order: &mut str::String) -> Widget {
+fn make_widget(order: &mut string::String) -> Widget {
     order.write_str("1");
     return Widget {};
 }
 
-fn make_sink(order: &mut str::String) -> str::String {
+fn make_sink(order: &mut string::String) -> string::String {
     order.write_str("2");
-    return str::String::make();
+    return string::String::make();
 }
 
 fn main() -> i32 {
     let value = Widget {};
-    let mut out = str::String::make();
+    let mut out = string::String::make();
     #fmt::write(&mut out, "{?}|{:5}|{:.2}|{:x}|{:X}|{:5.2}",
                        value, value, value, value, value, value);
     if (out.as_str() != "D0n|d5n|d0p|x0n|X0n|d5p") { return 1; }
@@ -49,7 +50,7 @@ fn main() -> i32 {
     if (out.as_str() != "D0n|d5n|d0p|x0n|X0n|d5p|D0n|D0n") { return 2; }
     #fmt::write(&mut out, "|{:.0}|{:2147483647.2147483647}", value, value);
     if (out.as_str() != "D0n|d5n|d0p|x0n|X0n|d5p|D0n|D0n|d0z|dMm") { return 3; }
-    let mut order = str::String::make();
+    let mut order = string::String::make();
     #fmt::writeln(make_sink(&mut order), "{:5.2}", make_widget(&mut order));
     if (order.as_str() != "12") { return 4; }
     return 0;

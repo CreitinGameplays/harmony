@@ -12,7 +12,8 @@
 // module contains no mutable globals and keeps the raw-pointer plumbing in
 // one auditable place.
 import "../core/str.hr";
-import "../core/vec.hr";
+import "../alloc/string.hr";
+import "../alloc/vec.hr";
 
 // ---- portable OS adapter hooks (implemented per platform backend) ---------
 extern "C" fn lc_os_read(fd: i64, buf: raw mut u8, n: i64) -> i64;
@@ -77,7 +78,7 @@ export fn cstr(s: &str) -> raw mut u8 {
 
 // Copies a backend-filled byte buffer into an owned Harmony string.
 fn own_bytes(buf: &[u8], n: usize) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     let mut i: usize = 0;
     while (i < n) { s.push_byte(buf[i]); i += 1; }
     return s.as_str();
@@ -189,7 +190,7 @@ export fn path_separator() -> u8 {
 // Joins a directory and a relative name with the platform separator. Kept
 // deliberately minimal; `std/path` will own full normalization semantics.
 export fn path_join(a: &str, b: &str) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(a);
     if (a.len() > 0) {
         let last = a.as_bytes()[a.len() - 1];
@@ -203,7 +204,7 @@ export fn path_join(a: &str, b: &str) -> &life(static) str {
 // paths never reach emitted IR or linked binaries, so they stay deterministic
 // as an observable compiler output.
 export fn temp_path(stem: &str, suffix: &str) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     let d = temp_dir();
     s.push(d);
     if (d.len() > 0) {

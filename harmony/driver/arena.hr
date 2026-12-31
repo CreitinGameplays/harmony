@@ -1,0 +1,118 @@
+// harmony/driver/arena.hr — the compiler's allocation substrate.
+//
+// The compiler is a hosted program: tokens, AST nodes, IR buffers and source
+// snapshots live in a short-lived bump arena and are never individually freed.
+// This module is compiler-internal (not `library/core`, which is
+// allocation-free). `library/alloc` provides the general allocator surface.
+//
+// Design: Arena -> first chunk -> ... -> last chunk (each: prev, cap, used);
+// align 8, bump upward, spill to a fresh chunk when full.
+//
+// The file is named `arena.hr`; callers import it and use the `arena::`
+// namespace (`arena::Arena`, `arena::arena_slot<T>`).
+export struct Chunk {
+    prev: raw mut Chunk;   // the older chunk (null for the first)
+    cap: usize;            // usable bytes in this chunk
+    used: usize;           // bytes handed out so far
+    // The chunk's bytes follow the header, 8-byte aligned.
+}
+
+export struct Arena {
+    cur: raw mut Chunk;    // the chunk being bumped (null = empty)
+}
+
+const ALIGN: usize = 8;
+
+// Rounds `n` up to the next multiple of 8.
+export fn align8(n: usize) -> usize {
+    return (n + (ALIGN - 1)) & ~(ALIGN - 1);
+}
+
+// The byte area of `c` (just past the header).
+fn chunk_bytes(c: raw mut Chunk) -> raw mut u8 {
+    unchecked("the header is a fixed-size struct; the bytes follow it") {
+        return (c as usize + sizeof(Chunk)) as raw mut u8;
+    }
+}
+
+// Allocates a fresh chunk of `cap` usable bytes and links it as current.
+fn arena_grow(a: &mut Arena, cap: usize) {
+    let mut total: usize = 0;
+    let mut c: raw mut Chunk = Raw::null<Chunk>();
+    total = align8(sizeof(Chunk)) + cap;
+    unchecked("one block holds the header and the bytes") {
+        c = alloc<u8>(total) as raw mut Chunk;
+    }
+    unchecked("a fresh chunk is empty") {
+        (*c).prev = a.cur;
+        (*c).cap = cap;
+        (*c).used = 0;
+    }
+    a.cur = c;
+}
+
+// Bump-allocates `n` bytes (8-aligned) and returns them as `raw mut u8`.
+// `n` must not be 0.
+export fn arena_raw(a: &mut Arena, n: usize) -> raw mut u8 {
+    let mut want: usize = 0;
+    let mut c: raw mut Chunk = Raw::null<Chunk>();
+    want = align8(n);
+    c = a.cur;
+    let mut need_grow = true;
+    unchecked("c is null or an arena chunk whose header is alive") {
+        need_grow = c.is_null() || (*c).cap - (*c).used < want;
+    }
+    if (need_grow) {
+        let mut nc: usize = 0;
+        nc = 65536;
+        if (want > nc) { nc = want; }
+        arena_grow(a, nc);
+        c = a.cur;
+    }
+    unchecked("the bump stays inside this chunk by construction") {
+        let p: raw mut u8 = chunk_bytes(c).plus((*c).used);
+        (*c).used += want;
+        return p;
+    }
+}
+
+// Bump-allocates one `T`. Returns the pointer; the caller writes it.
+export fn arena_slot<T>(a: &mut Arena) -> raw mut T {
+    unchecked("the arena bump provides the storage for one T") {
+        return arena_raw(a, sizeof(T)) as raw mut T;
+    }
+}
+
+// Copies `s` into the arena and returns it as a `&str`. The bytes are copied,
+// so the source may be temporary.
+export fn arena_str(a: &mut Arena, s: &str) -> &str {
+    let mut p: raw mut u8 = Raw::null<u8>();
+    unchecked("copy the text bytes into the arena") {
+        p = arena_raw(a, s.len());
+        let src = s.as_bytes();
+        for (i : 0..s.len()) {
+            p.plus(i).write(src[i]);
+        }
+    }
+    let mut out: &str = "?";
+    unchecked("the copied bytes are exactly the source text") {
+        out = str::from_parts(p, s.len());
+    }
+    return out;
+}
+
+// Copies a byte slice into the arena and returns it as a `&str`.
+export fn arena_bytes(a: &mut Arena, bytes: &[u8]) -> &str {
+    let mut p: raw mut u8 = Raw::null<u8>();
+    unchecked("copy the decoded bytes into the arena") {
+        p = arena_raw(a, bytes.len());
+        for (i : 0..bytes.len()) {
+            p.plus(i).write(bytes[i]);
+        }
+    }
+    let mut out: &str = "?";
+    unchecked("the bytes came from a decoded UTF-8 literal") {
+        out = str::from_parts(p, bytes.len());
+    }
+    return out;
+}

@@ -8,7 +8,8 @@
 //
 // The output is the deterministic LLVM IR text of docs/harmony.md §19.4.
 import "../../../library/core/str.hr";
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/string.hr";
+import "../../../library/alloc/vec.hr";
 import "../../ast/node.hr";
 import "../../sema/types.hr";
 import "../../sema/check.hr";
@@ -51,14 +52,14 @@ fn cmp(e: &mut context::Emitter, op: &str, ty: i32, a: &str, b: &str) -> &str {
 }
 
 fn const_int(e: &mut context::Emitter, v: i64, ty: i32) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push_i64(v);
     e.expr_ty = ty;
     return s.as_str();
 }
 
 fn uint_const(e: &mut context::Emitter, v: u64) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push_u64(v);
     return s.as_str();
 }
@@ -172,7 +173,7 @@ fn float_spelling(s: &str) -> &str {
         i += 1;
     }
     if (has_dot) { return s; }
-    let mut out_s: str::String = str::String::make();
+    let mut out_s: string::String = string::String::make();
     if (!has_exp) {
         out_s.push(s);
         out_s.push(".0");
@@ -558,8 +559,8 @@ struct NdInfo {
     rank: i32;                    // -1 for NdVec (runtime rank)
     leaf: i32;
     ptr: &str;                    // data pointer
-    dims: vec::Vec<str::String>;     // i64 SSA per axis (empty for NdVec)
-    strides: vec::Vec<str::String>;  // element strides per axis
+    dims: vec::Vec<string::String>;     // i64 SSA per axis (empty for NdVec)
+    strides: vec::Vec<string::String>;  // element strides per axis
     contig: i32;                  // 1 when strides are the flat suffix products
     dims_buf: &str;               // NdVec dims buffer ("" otherwise)
     dims_len: &str;               // NdVec dims length SSA ("" otherwise)
@@ -590,16 +591,16 @@ fn nd_select_i64(e: &mut context::Emitter, cond: &str, a: &str, b: &str) -> &str
     return r;
 }
 
-fn nd_copy_ssa(s: &str) -> str::String {
-    let mut c: str::String = str::String::make();
+fn nd_copy_ssa(s: &str) -> string::String {
+    let mut c: string::String = string::String::make();
     c.push(s);
     return c;
 }
 
-fn nd_suffix_strides(e: &mut context::Emitter, dims: &vec::Vec<str::String>) -> vec::Vec<str::String> {
-    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+fn nd_suffix_strides(e: &mut context::Emitter, dims: &vec::Vec<string::String>) -> vec::Vec<string::String> {
+    let mut out: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let mut i: usize = 0;
-    while (i < dims.len()) { out.push(str::String::make()); i += 1; }
+    while (i < dims.len()) { out.push(string::String::make()); i += 1; }
     let mut acc: &str = "1";
     let mut k: usize = dims.len();
     while (k > 0) {
@@ -610,8 +611,8 @@ fn nd_suffix_strides(e: &mut context::Emitter, dims: &vec::Vec<str::String>) -> 
     return out;
 }
 
-fn nd_const_dims(e: &mut context::Emitter, ty: i32) -> vec::Vec<str::String> {
-    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+fn nd_const_dims(e: &mut context::Emitter, ty: i32) -> vec::Vec<string::String> {
+    let mut out: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let mut cur = ty;
     while (types::is_array(&e.c.types, cur)) {
         out.push(nd_copy_ssa(nd_const(e, types::array_len(&e.c.types, cur) as i64)));
@@ -658,7 +659,7 @@ fn ndview_field(e: &mut context::Emitter, base: &str, rank: i32, idx: i32) -> &s
 }
 
 fn nd_store_view(e: &mut context::Emitter, view_ty: i32, ptr: &str,
-                 dims: &vec::Vec<str::String>, strides: &vec::Vec<str::String>) -> &str {
+                 dims: &vec::Vec<string::String>, strides: &vec::Vec<string::String>) -> &str {
     let slot = context::new_reg(e);
     context::out(e, "  ");
     context::out(e, slot);
@@ -716,8 +717,8 @@ fn nd_info_ndvec(e: &mut context::Emitter, addr: &str, ty: i32) -> NdInfo {
         .rank = -1,
         .leaf = types::elem(&e.c.types, ty),
         .ptr = bp,
-        .dims = vec::Vec<str::String>::make(),
-        .strides = vec::Vec<str::String>::make(),
+        .dims = vec::Vec<string::String>::make(),
+        .strides = vec::Vec<string::String>::make(),
         .contig = 1,
         .dims_buf = dr,
         .dims_len = dlen,
@@ -739,8 +740,8 @@ fn nd_info(e: &mut context::Emitter, recv_h: i32) -> NdInfo {
         context::out(e, " = load ptr, ptr ");
         context::out(e, pa);
         context::nl(e);
-        let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
-        let mut strides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut dims: vec::Vec<string::String> = vec::Vec<string::String>::make();
+        let mut strides: vec::Vec<string::String> = vec::Vec<string::String>::make();
         let mut i: i32 = 0;
         while (i < rank) {
             let da = ndview_field(e, pair, rank, 1 + i);
@@ -764,9 +765,9 @@ fn nd_info(e: &mut context::Emitter, recv_h: i32) -> NdInfo {
     }
     if (types::is_slice(&e.c.types, ty)) {
         let pair = expr(e, recv_h);
-        let mut sd: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut sd: vec::Vec<string::String> = vec::Vec<string::String>::make();
         sd.push(nd_copy_ssa(slice_len(e, pair)));
-        let mut ss: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut ss: vec::Vec<string::String> = vec::Vec<string::String>::make();
         ss.push(nd_copy_ssa("1"));
         return NdInfo {
             .rank = 1,
@@ -801,7 +802,7 @@ fn nd_info(e: &mut context::Emitter, recv_h: i32) -> NdInfo {
             if (types::nd_has_unknown(&e.c.types, bt)) {
                 // Runtime dims live in the header just before the data.
                 let base = gep_i8(e, ptr, nd_const(e, -(8 * rank) as i64));
-                let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+                let mut dims: vec::Vec<string::String> = vec::Vec<string::String>::make();
                 let mut i: i32 = 0;
                 while (i < rank) {
                     dims.push(nd_copy_ssa(nd_load_i64_at(e, base, 8 * i)));
@@ -840,8 +841,8 @@ fn nd_info(e: &mut context::Emitter, recv_h: i32) -> NdInfo {
         .rank = 0,
         .leaf = types::TY_I32,
         .ptr = ptr,
-        .dims = vec::Vec<str::String>::make(),
-        .strides = vec::Vec<str::String>::make(),
+        .dims = vec::Vec<string::String>::make(),
+        .strides = vec::Vec<string::String>::make(),
         .contig = 1,
         .dims_buf = "",
         .dims_len = "",
@@ -978,7 +979,7 @@ fn expr_path(e: &mut context::Emitter, h: i32) -> &str {
         && (node::get(&e.c.nodes, n.target).kind == node::AST_FN
             || node::get(&e.c.nodes, n.target).kind == node::AST_EXTERN_FN);
     if (types::is_fn(&e.c.types, pty) && is_fn_decl) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("@");
         s.push(context::fn_symbol(e, n.target));
         e.expr_ty = pty;
@@ -1525,8 +1526,8 @@ fn ndview_addr(e: &mut context::Emitter, h: i32) -> &str {
     let info = nd_info(e, n.a);
     let esz = types::size(info.leaf, &mut e.c.types);
     let mut ptr: &str = info.ptr;
-    let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut strides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut dims: vec::Vec<string::String> = vec::Vec<string::String>::make();
+    let mut strides: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let mut k: i32 = 0;
     while (k < args.len() as i32) {
         let ah = *args.get(k as usize);
@@ -1849,7 +1850,7 @@ fn emit_call(e: &mut context::Emitter, symbol: &str, args: &str, retty: i32) -> 
 // Evaluates arguments and builds the LLVM argument list.
 fn emit_call_args(e: &mut context::Emitter, symbol: &str, retty: i32,
                    args: &vec::Vec<i32>) -> &str {
-    let mut buf: str::String = str::String::make();
+    let mut buf: string::String = string::String::make();
     let mut i: usize = 0;
     while (i < args.len()) {
         let a = expr(e, *args.get(i));
@@ -1872,7 +1873,7 @@ fn emit_call_args(e: &mut context::Emitter, symbol: &str, retty: i32,
 // pointer); the call site supplies the signature from the checked AST types.
 fn emit_indirect_call(e: &mut context::Emitter, callee: &str,
                       args: &vec::Vec<i32>, retty: i32) -> &str {
-    let mut buf: str::String = str::String::make();
+    let mut buf: string::String = string::String::make();
     let mut i: usize = 0;
     while (i < args.len()) {
         let a = expr(e, *args.get(i));
@@ -2096,7 +2097,7 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
             e.expr_ty = retty;
             if (info.dims_buf != "") {
                 nd_trap_if_ne(e, info.dims_len, nd_const(e, rank as i64), h);
-                let mut dims25: vec::Vec<str::String> = vec::Vec<str::String>::make();
+                let mut dims25: vec::Vec<string::String> = vec::Vec<string::String>::make();
                 let mut i25: i32 = 0;
                 while (i25 < rank) { dims25.push(nd_copy_ssa(nd_dim_at(e, &info, i25))); i25 += 1; }
                 let strides25 = nd_suffix_strides(e, &dims25);
@@ -2215,8 +2216,8 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
             let mut src_rank: i32 = info.dims.len() as i32;
             if (info.dims_buf != "") { src_rank = out_rank + 1; }
             bounds_check_n(e, axis, nd_const(e, src_rank as i64), *args.get(0));
-            let mut sdim: vec::Vec<str::String> = vec::Vec<str::String>::make();
-            let mut sstride: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut sdim: vec::Vec<string::String> = vec::Vec<string::String>::make();
+            let mut sstride: vec::Vec<string::String> = vec::Vec<string::String>::make();
             let mut i28: i32 = 0;
             while (i28 < src_rank) {
                 if (info.dims_buf != "") {
@@ -2236,8 +2237,8 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
                     i28s += 1;
                 }
             }
-            let mut dims28: vec::Vec<str::String> = vec::Vec<str::String>::make();
-            let mut strides28: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut dims28: vec::Vec<string::String> = vec::Vec<string::String>::make();
+            let mut strides28: vec::Vec<string::String> = vec::Vec<string::String>::make();
             let mut j28: i32 = 0;
             while (j28 < out_rank) {
                 let keepc = cmp(e, "icmp sle", types::TY_ISIZE, axis, nd_const(e, j28 as i64));
@@ -2279,9 +2280,9 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
         if (stride_axis != "1") { off = bin(e, "mul", types::TY_ISIZE, off, stride_axis); }
         if (esz != 1) { off = bin(e, "mul", types::TY_ISIZE, off, nd_const(e, esz as i64)); }
         let ptr1 = gep_i8(e, info.ptr, off);
-        let mut dims0: vec::Vec<str::String> = vec::Vec<str::String>::make();
-        let mut dims1: vec::Vec<str::String> = vec::Vec<str::String>::make();
-        let mut strides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut dims0: vec::Vec<string::String> = vec::Vec<string::String>::make();
+        let mut dims1: vec::Vec<string::String> = vec::Vec<string::String>::make();
+        let mut strides: vec::Vec<string::String> = vec::Vec<string::String>::make();
         let mut i: i32 = 0;
         while (i < rank) {
             let is_ax = cmp(e, "icmp eq", types::TY_ISIZE, axis, nd_const(e, i as i64));
@@ -2437,10 +2438,22 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
     let mut selfv = "";
     if (types::is_ref(&e.c.types, rt) || types::is_heap(&e.c.types, rt)) {
         selfv = expr(e, callee.a);
-    } else {
+    } else if (is_place(e, callee.a)) {
         selfv = place_addr(e, callee.a);
+    } else {
+        // Method call on an rvalue (e.g. a literal or call result): materialize
+        // it into a temporary so `&self` has valid storage.
+        let rv = expr(e, callee.a);
+        let slot = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, slot);
+        context::out(e, " = alloca ");
+        context::out(e, context::type_name(e, rt));
+        context::nl(e);
+        store_value(e, slot, rt, rv);
+        selfv = slot;
     }
-    let mut buf: str::String = str::String::make();
+    let mut buf: string::String = string::String::make();
     buf.push("ptr ");
     buf.push(selfv);
     let mut i: usize = 0;
@@ -2469,7 +2482,7 @@ fn str_arg(e: &mut context::Emitter, h: i32) -> &str {
     let pair = expr(e, h);
     let data = slice_data(e, pair);
     let len = slice_len(e, pair);
-    let mut b: str::String = str::String::make();
+    let mut b: string::String = string::String::make();
     b.push("ptr ");
     b.push(data);
     b.push(", i64 ");
@@ -2480,7 +2493,7 @@ fn str_arg(e: &mut context::Emitter, h: i32) -> &str {
 fn builtin_trap(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &str {
     let b = str_arg(e, *args.get(0));
     let n = node::get(&e.c.nodes, h);
-    let mut full: str::String = str::String::make();
+    let mut full: string::String = string::String::make();
     full.push(b);
     full.push(", i64 ");
     full.push_i64(n.line as i64);
@@ -2496,7 +2509,7 @@ fn builtin_trap(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &str 
 fn builtin_assert(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &str {
     let mut cond2 = expr(e, *args.get(0));
     cond2 = int_convert(e, cond2, types::TY_BOOL, types::TY_I64);
-    let mut b: str::String = str::String::make();
+    let mut b: string::String = string::String::make();
     b.push("i64 ");
     b.push(cond2);
     b.push(", ");
@@ -2519,7 +2532,7 @@ fn builtin_assert(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &st
 
 fn builtin_unreachable(e: &mut context::Emitter, h: i32) -> &str {
     let n = node::get(&e.c.nodes, h);
-    let mut b: str::String = str::String::make();
+    let mut b: string::String = string::String::make();
     b.push("i64 ");
     b.push_i64(n.line as i64);
     b.push(", i64 ");
@@ -2534,7 +2547,7 @@ fn builtin_unreachable(e: &mut context::Emitter, h: i32) -> &str {
 fn builtin_exit(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &str {
     let mut exit_code = expr(e, *args.get(0));
     exit_code = int_convert(e, exit_code, types::TY_I32, types::TY_I64);
-    let mut b: str::String = str::String::make();
+    let mut b: string::String = string::String::make();
     b.push("i64 ");
     b.push(exit_code);
     call_noreturn(e, "lc_exit", b.as_str());
@@ -2750,7 +2763,7 @@ fn expr_call(e: &mut context::Emitter, h: i32) -> &str {
     // `fnptr(f)` (v1): the function's LLVM global as an opaque `ptr`.
     if (marker == 18) {
         let fname = context::fn_symbol(e, n.b);
-        let mut refname: str::String = str::String::make();
+        let mut refname: string::String = string::String::make();
         refname.push("@");
         refname.push(fname);
         e.expr_ty = retty;
@@ -2768,7 +2781,7 @@ fn expr_call(e: &mut context::Emitter, h: i32) -> &str {
     let mut symbol = "";
     if (n.target >= 0) { symbol = context::fn_symbol(e, n.target); }
     else {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("harmony__");
         s.push(context::sanitize(callee.sval));
         symbol = s.as_str();
@@ -2972,7 +2985,7 @@ fn expr_borrow(e: &mut context::Emitter, h: i32) -> &str {
         let rank = types::ndview_rank(&e.c.types, ty);
         if (info.dims_buf != "") {
             nd_trap_if_ne(e, info.dims_len, nd_const(e, rank as i64), h);
-            let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut dims: vec::Vec<string::String> = vec::Vec<string::String>::make();
             let mut i: i32 = 0;
             while (i < rank) { dims.push(nd_copy_ssa(nd_dim_at(e, &info, i))); i += 1; }
             let strides = nd_suffix_strides(e, &dims);
@@ -3089,7 +3102,7 @@ fn expr_heap(e: &mut context::Emitter, h: i32) -> &str {
             let rank = dim_hs.len() as i32;
             let leaf = types::nd_leaf(&e.c.types, et);
             let esz = types::size(leaf, &mut e.c.types);
-            let mut dim_ssa: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut dim_ssa: vec::Vec<string::String> = vec::Vec<string::String>::make();
             let mut total: &str = "1";
             let mut k: usize = 0;
             while (k < dim_hs.len()) {
@@ -3903,8 +3916,8 @@ fn stmt_for_nd(e: &mut context::Emitter, h: i32) {
         if (info.dims_buf != "") { src_rank = out_rank + 1; }
         bounds_check_n(e, axis, nd_const(e, src_rank as i64), *seq.kids.get(0));
         // Source dims and strides as SSA strings (NdVec dims are runtime).
-        let mut sdim: vec::Vec<str::String> = vec::Vec<str::String>::make();
-        let mut sstride: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut sdim: vec::Vec<string::String> = vec::Vec<string::String>::make();
+        let mut sstride: vec::Vec<string::String> = vec::Vec<string::String>::make();
         let mut i_sd: i32 = 0;
         while (i_sd < src_rank) {
             if (info.dims_buf != "") {
@@ -3976,8 +3989,8 @@ fn stmt_for_nd(e: &mut context::Emitter, h: i32) {
         let subptr = gep_i8(e, info.ptr, off);
         // Result view keeps every axis except the iterated one, in order:
         // output axis j takes source j when axis > j, else source j+1.
-        let mut sdims: vec::Vec<str::String> = vec::Vec<str::String>::make();
-        let mut sstrides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut sdims: vec::Vec<string::String> = vec::Vec<string::String>::make();
+        let mut sstrides: vec::Vec<string::String> = vec::Vec<string::String>::make();
         let mut sj: i32 = 0;
         while (sj < out_rank) {
             let keepc = cmp(e, "icmp sle", types::TY_ISIZE, axis, nd_const(e, sj as i64));

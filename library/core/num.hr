@@ -1,0 +1,697 @@
+// library/core/num.hr — checked, wrapping, and saturating integer arithmetic.
+//
+// The compiler keeps overflow-detecting `+ - *`, bitwise/shift operators, and
+// casts as primitives. Everything here is ordinary library code over those
+// primitives: the concrete-width methods on every integer type, the exported
+// MIN/MAX constants, and generic conversion helpers (`narrow`, `wrap`, `sat`,
+// `approx`). No allocation, no OS, no target-specific calls.
+//
+// Usage:
+//   import "../library/core/num.hr";
+//   let m: Maybe<i32> = x.try_add(y);
+//   let w: u8 = big_u64.wrap_add(1u64) as ...;   // casts stay explicit
+//   let n: Maybe<u8> = num::narrow<i64, u8>(x);
+//   let s: u8 = num::sat<i64, u8>(x);
+//   let f: f64 = num::approx<i64, f64>(x);
+
+// ---------------------------------------------------------------------------
+// Limits. All expressions are portable to 32-bit and 64-bit `usize`/`isize`.
+// ---------------------------------------------------------------------------
+export const I8_MIN: i8 = -127i8 - 1i8;
+export const I8_MAX: i8 = 127i8;
+export const I16_MIN: i16 = -32767i16 - 1i16;
+export const I16_MAX: i16 = 32767i16;
+export const I32_MIN: i32 = -2147483647i32 - 1i32;
+export const I32_MAX: i32 = 2147483647i32;
+export const I64_MIN: i64 = -9223372036854775807i64 - 1i64;
+export const I64_MAX: i64 = 9223372036854775807i64;
+
+export const U8_MAX: u8 = 255u8;
+export const U16_MAX: u16 = 65535u16;
+export const U32_MAX: u32 = 4294967295u32;
+export const U64_MAX: u64 = 18446744073709551615u64;
+
+export const USIZE_MAX: usize = ~0usize;
+export const ISIZE_MAX: isize = (USIZE_MAX >> 1usize) as isize;
+export const ISIZE_MIN: isize = (-ISIZE_MAX) - 1isize;
+
+// ---------------------------------------------------------------------------
+// Generic checked/saturating algorithms (bounds are passed as values so the
+// same code works at every width without compiler magic).
+// ---------------------------------------------------------------------------
+fn try_add_signed<T: copy + ord>(a: T, b: T, zero: T, min: T, max: T)
+        -> Maybe<T> {
+    if (b > zero) {
+        if (a > max - b) { return Empty; }
+    } else if (b < zero) {
+        if (a < min - b) { return Empty; }
+    }
+    return Has(a + b);
+}
+
+fn try_sub_signed<T: copy + ord>(a: T, b: T, zero: T, min: T, max: T)
+        -> Maybe<T> {
+    if (b < zero) {
+        if (a > max + b) { return Empty; }
+    } else if (b > zero) {
+        if (a < min + b) { return Empty; }
+    }
+    return Has(a - b);
+}
+
+fn try_mul_signed<T: copy + eq + ord>(a: T, b: T, zero: T, one: T,
+                                      neg_one: T, min: T, max: T) -> Maybe<T> {
+    if (a == zero || b == zero) { return Has(zero); }
+    if (a == min) {
+        if (b == neg_one) { return Empty; }
+        if (b == one) { return Has(min); }
+        return Empty;
+    }
+    if (b == min) {
+        if (a == neg_one) { return Empty; }
+        if (a == one) { return Has(min); }
+        return Empty;
+    }
+    let mut na = a;
+    let mut nb = b;
+    if (a < zero) { na = -a; }
+    if (b < zero) { nb = -b; }
+    if (na > max / nb) { return Empty; }
+    let prod = na * nb;
+    if ((a < zero) != (b < zero)) { return Has(-prod); }
+    return Has(prod);
+}
+
+fn try_neg_signed<T: copy + eq + ord>(a: T, zero: T, min: T) -> Maybe<T> {
+    if (a == min) { return Empty; }
+    return Has(-a);
+}
+
+fn try_add_unsigned<T: copy + ord>(a: T, b: T, zero: T, max: T) -> Maybe<T> {
+    if (a > max - b) { return Empty; }
+    return Has(a + b);
+}
+
+fn try_sub_unsigned<T: copy + ord>(a: T, b: T, zero: T) -> Maybe<T> {
+    if (a < b) { return Empty; }
+    return Has(a - b);
+}
+
+fn try_mul_unsigned<T: copy + eq + ord>(a: T, b: T, zero: T, max: T)
+        -> Maybe<T> {
+    if (a == zero || b == zero) { return Has(zero); }
+    if (a > max / b) { return Empty; }
+    return Has(a * b);
+}
+
+fn try_neg_unsigned<T: copy + eq + ord>(a: T, zero: T) -> Maybe<T> {
+    if (a == zero) { return Has(zero); }
+    return Empty;
+}
+
+fn sat_add_signed<T: copy + ord>(a: T, b: T, zero: T, min: T, max: T) -> T {
+    if (b > zero) {
+        if (a > max - b) { return max; }
+    } else if (b < zero) {
+        if (a < min - b) { return min; }
+    }
+    return a + b;
+}
+
+fn sat_sub_signed<T: copy + ord>(a: T, b: T, zero: T, min: T, max: T) -> T {
+    if (b < zero) {
+        if (a > max + b) { return max; }
+    } else if (b > zero) {
+        if (a < min + b) { return min; }
+    }
+    return a - b;
+}
+
+fn sat_mul_signed<T: copy + eq + ord>(a: T, b: T, zero: T, one: T,
+                                      neg_one: T, min: T, max: T) -> T {
+    let r: Maybe<T> = try_mul_signed<T>(a, b, zero, one, neg_one, min, max);
+    switch (r) {
+        case Has(v): { return v; }
+        case Empty: {
+            if ((a < zero) != (b < zero)) { return min; }
+            return max;
+        }
+    }
+    return max;
+}
+
+fn sat_neg_signed<T: copy + eq + ord>(a: T, zero: T, min: T, max: T) -> T {
+    if (a == min) { return max; }
+    return -a;
+}
+
+fn sat_add_unsigned<T: copy + ord>(a: T, b: T, zero: T, max: T) -> T {
+    if (a > max - b) { return max; }
+    return a + b;
+}
+
+fn sat_sub_unsigned<T: copy + ord>(a: T, b: T, zero: T) -> T {
+    if (a < b) { return zero; }
+    return a - b;
+}
+
+fn sat_mul_unsigned<T: copy + eq + ord>(a: T, b: T, zero: T, max: T) -> T {
+    if (a == zero || b == zero) { return zero; }
+    if (a > max / b) { return max; }
+    return a * b;
+}
+
+fn sat_neg_unsigned<T: copy + eq + ord>(a: T, zero: T) -> T {
+    return zero;
+}
+
+// ---------------------------------------------------------------------------
+// Wrapping helpers on 64-bit limbs. These use only bitwise operations and
+// additions whose operands are provably below 2^33, so no checked operation
+// traps; truncating the result to any integer width yields modulo 2^width
+// arithmetic for that width.
+// ---------------------------------------------------------------------------
+fn wrap_add_u64(a: u64, b: u64) -> u64 {
+    let mask = 4294967295u64;
+    let alo = a & mask;
+    let ahi = a >> 32u64;
+    let blo = b & mask;
+    let bhi = b >> 32u64;
+    let lo = alo + blo;                 // < 2^33, safe
+    let carry = lo >> 32u64;
+    let hi = (ahi + bhi + carry) & mask; // < 2^33, safe
+    return (hi << 32u64) | (lo & mask);
+}
+
+fn wrap_neg_u64(a: u64) -> u64 {
+    return wrap_add_u64(~a, 1u64);
+}
+
+fn wrap_sub_u64(a: u64, b: u64) -> u64 {
+    return wrap_add_u64(a, wrap_neg_u64(b));
+}
+
+fn wrap_mul_u64(a: u64, b: u64) -> u64 {
+    let mask = 4294967295u64;
+    let alo = a & mask;
+    let ahi = a >> 32u64;
+    let blo = b & mask;
+    let bhi = b >> 32u64;
+    let lo = alo * blo;                 // <= (2^32-1)^2 < 2^64, safe
+    let cross = wrap_add_u64(alo * bhi, ahi * blo);
+    return wrap_add_u64(lo, cross << 32u64);
+}
+
+// ---------------------------------------------------------------------------
+// Concrete integer methods.
+// ---------------------------------------------------------------------------
+methods i8 {
+    export fn try_add(&self, other: i8) -> Maybe<i8> {
+        return try_add_signed<i8>(*self, other, 0i8, I8_MIN, I8_MAX);
+    }
+    export fn try_sub(&self, other: i8) -> Maybe<i8> {
+        return try_sub_signed<i8>(*self, other, 0i8, I8_MIN, I8_MAX);
+    }
+    export fn try_mul(&self, other: i8) -> Maybe<i8> {
+        return try_mul_signed<i8>(*self, other, 0i8, 1i8, -1i8, I8_MIN, I8_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<i8> {
+        return try_neg_signed<i8>(*self, 0i8, I8_MIN);
+    }
+    export fn wrap_add(&self, other: i8) -> i8 {
+        return wrap_add_u64(*self as u64, other as u64) as i8;
+    }
+    export fn wrap_sub(&self, other: i8) -> i8 {
+        return wrap_sub_u64(*self as u64, other as u64) as i8;
+    }
+    export fn wrap_mul(&self, other: i8) -> i8 {
+        return wrap_mul_u64(*self as u64, other as u64) as i8;
+    }
+    export fn wrap_neg(&self) -> i8 {
+        return wrap_neg_u64(*self as u64) as i8;
+    }
+    export fn sat_add(&self, other: i8) -> i8 {
+        return sat_add_signed<i8>(*self, other, 0i8, I8_MIN, I8_MAX);
+    }
+    export fn sat_sub(&self, other: i8) -> i8 {
+        return sat_sub_signed<i8>(*self, other, 0i8, I8_MIN, I8_MAX);
+    }
+    export fn sat_mul(&self, other: i8) -> i8 {
+        return sat_mul_signed<i8>(*self, other, 0i8, 1i8, -1i8, I8_MIN, I8_MAX);
+    }
+    export fn sat_neg(&self) -> i8 {
+        return sat_neg_signed<i8>(*self, 0i8, I8_MIN, I8_MAX);
+    }
+}
+
+methods i16 {
+    export fn try_add(&self, other: i16) -> Maybe<i16> {
+        return try_add_signed<i16>(*self, other, 0i16, I16_MIN, I16_MAX);
+    }
+    export fn try_sub(&self, other: i16) -> Maybe<i16> {
+        return try_sub_signed<i16>(*self, other, 0i16, I16_MIN, I16_MAX);
+    }
+    export fn try_mul(&self, other: i16) -> Maybe<i16> {
+        return try_mul_signed<i16>(*self, other, 0i16, 1i16, -1i16, I16_MIN, I16_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<i16> {
+        return try_neg_signed<i16>(*self, 0i16, I16_MIN);
+    }
+    export fn wrap_add(&self, other: i16) -> i16 {
+        return wrap_add_u64(*self as u64, other as u64) as i16;
+    }
+    export fn wrap_sub(&self, other: i16) -> i16 {
+        return wrap_sub_u64(*self as u64, other as u64) as i16;
+    }
+    export fn wrap_mul(&self, other: i16) -> i16 {
+        return wrap_mul_u64(*self as u64, other as u64) as i16;
+    }
+    export fn wrap_neg(&self) -> i16 {
+        return wrap_neg_u64(*self as u64) as i16;
+    }
+    export fn sat_add(&self, other: i16) -> i16 {
+        return sat_add_signed<i16>(*self, other, 0i16, I16_MIN, I16_MAX);
+    }
+    export fn sat_sub(&self, other: i16) -> i16 {
+        return sat_sub_signed<i16>(*self, other, 0i16, I16_MIN, I16_MAX);
+    }
+    export fn sat_mul(&self, other: i16) -> i16 {
+        return sat_mul_signed<i16>(*self, other, 0i16, 1i16, -1i16, I16_MIN, I16_MAX);
+    }
+    export fn sat_neg(&self) -> i16 {
+        return sat_neg_signed<i16>(*self, 0i16, I16_MIN, I16_MAX);
+    }
+}
+
+methods i32 {
+    export fn try_add(&self, other: i32) -> Maybe<i32> {
+        return try_add_signed<i32>(*self, other, 0i32, I32_MIN, I32_MAX);
+    }
+    export fn try_sub(&self, other: i32) -> Maybe<i32> {
+        return try_sub_signed<i32>(*self, other, 0i32, I32_MIN, I32_MAX);
+    }
+    export fn try_mul(&self, other: i32) -> Maybe<i32> {
+        return try_mul_signed<i32>(*self, other, 0i32, 1i32, -1i32, I32_MIN, I32_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<i32> {
+        return try_neg_signed<i32>(*self, 0i32, I32_MIN);
+    }
+    export fn wrap_add(&self, other: i32) -> i32 {
+        return wrap_add_u64(*self as u64, other as u64) as i32;
+    }
+    export fn wrap_sub(&self, other: i32) -> i32 {
+        return wrap_sub_u64(*self as u64, other as u64) as i32;
+    }
+    export fn wrap_mul(&self, other: i32) -> i32 {
+        return wrap_mul_u64(*self as u64, other as u64) as i32;
+    }
+    export fn wrap_neg(&self) -> i32 {
+        return wrap_neg_u64(*self as u64) as i32;
+    }
+    export fn sat_add(&self, other: i32) -> i32 {
+        return sat_add_signed<i32>(*self, other, 0i32, I32_MIN, I32_MAX);
+    }
+    export fn sat_sub(&self, other: i32) -> i32 {
+        return sat_sub_signed<i32>(*self, other, 0i32, I32_MIN, I32_MAX);
+    }
+    export fn sat_mul(&self, other: i32) -> i32 {
+        return sat_mul_signed<i32>(*self, other, 0i32, 1i32, -1i32, I32_MIN, I32_MAX);
+    }
+    export fn sat_neg(&self) -> i32 {
+        return sat_neg_signed<i32>(*self, 0i32, I32_MIN, I32_MAX);
+    }
+}
+
+methods i64 {
+    export fn try_add(&self, other: i64) -> Maybe<i64> {
+        return try_add_signed<i64>(*self, other, 0i64, I64_MIN, I64_MAX);
+    }
+    export fn try_sub(&self, other: i64) -> Maybe<i64> {
+        return try_sub_signed<i64>(*self, other, 0i64, I64_MIN, I64_MAX);
+    }
+    export fn try_mul(&self, other: i64) -> Maybe<i64> {
+        return try_mul_signed<i64>(*self, other, 0i64, 1i64, -1i64, I64_MIN, I64_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<i64> {
+        return try_neg_signed<i64>(*self, 0i64, I64_MIN);
+    }
+    export fn wrap_add(&self, other: i64) -> i64 {
+        return wrap_add_u64(*self as u64, other as u64) as i64;
+    }
+    export fn wrap_sub(&self, other: i64) -> i64 {
+        return wrap_sub_u64(*self as u64, other as u64) as i64;
+    }
+    export fn wrap_mul(&self, other: i64) -> i64 {
+        return wrap_mul_u64(*self as u64, other as u64) as i64;
+    }
+    export fn wrap_neg(&self) -> i64 {
+        return wrap_neg_u64(*self as u64) as i64;
+    }
+    export fn sat_add(&self, other: i64) -> i64 {
+        return sat_add_signed<i64>(*self, other, 0i64, I64_MIN, I64_MAX);
+    }
+    export fn sat_sub(&self, other: i64) -> i64 {
+        return sat_sub_signed<i64>(*self, other, 0i64, I64_MIN, I64_MAX);
+    }
+    export fn sat_mul(&self, other: i64) -> i64 {
+        return sat_mul_signed<i64>(*self, other, 0i64, 1i64, -1i64, I64_MIN, I64_MAX);
+    }
+    export fn sat_neg(&self) -> i64 {
+        return sat_neg_signed<i64>(*self, 0i64, I64_MIN, I64_MAX);
+    }
+}
+
+methods isize {
+    export fn try_add(&self, other: isize) -> Maybe<isize> {
+        return try_add_signed<isize>(*self, other, 0isize, ISIZE_MIN, ISIZE_MAX);
+    }
+    export fn try_sub(&self, other: isize) -> Maybe<isize> {
+        return try_sub_signed<isize>(*self, other, 0isize, ISIZE_MIN, ISIZE_MAX);
+    }
+    export fn try_mul(&self, other: isize) -> Maybe<isize> {
+        return try_mul_signed<isize>(*self, other, 0isize, 1isize, -1isize,
+                                     ISIZE_MIN, ISIZE_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<isize> {
+        return try_neg_signed<isize>(*self, 0isize, ISIZE_MIN);
+    }
+    export fn wrap_add(&self, other: isize) -> isize {
+        return wrap_add_u64(*self as u64, other as u64) as isize;
+    }
+    export fn wrap_sub(&self, other: isize) -> isize {
+        return wrap_sub_u64(*self as u64, other as u64) as isize;
+    }
+    export fn wrap_mul(&self, other: isize) -> isize {
+        return wrap_mul_u64(*self as u64, other as u64) as isize;
+    }
+    export fn wrap_neg(&self) -> isize {
+        return wrap_neg_u64(*self as u64) as isize;
+    }
+    export fn sat_add(&self, other: isize) -> isize {
+        return sat_add_signed<isize>(*self, other, 0isize, ISIZE_MIN, ISIZE_MAX);
+    }
+    export fn sat_sub(&self, other: isize) -> isize {
+        return sat_sub_signed<isize>(*self, other, 0isize, ISIZE_MIN, ISIZE_MAX);
+    }
+    export fn sat_mul(&self, other: isize) -> isize {
+        return sat_mul_signed<isize>(*self, other, 0isize, 1isize, -1isize,
+                                     ISIZE_MIN, ISIZE_MAX);
+    }
+    export fn sat_neg(&self) -> isize {
+        return sat_neg_signed<isize>(*self, 0isize, ISIZE_MIN, ISIZE_MAX);
+    }
+}
+
+methods u8 {
+    export fn try_add(&self, other: u8) -> Maybe<u8> {
+        return try_add_unsigned<u8>(*self, other, 0u8, U8_MAX);
+    }
+    export fn try_sub(&self, other: u8) -> Maybe<u8> {
+        return try_sub_unsigned<u8>(*self, other, 0u8);
+    }
+    export fn try_mul(&self, other: u8) -> Maybe<u8> {
+        return try_mul_unsigned<u8>(*self, other, 0u8, U8_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<u8> {
+        return try_neg_unsigned<u8>(*self, 0u8);
+    }
+    export fn wrap_add(&self, other: u8) -> u8 {
+        return wrap_add_u64(*self as u64, other as u64) as u8;
+    }
+    export fn wrap_sub(&self, other: u8) -> u8 {
+        return wrap_sub_u64(*self as u64, other as u64) as u8;
+    }
+    export fn wrap_mul(&self, other: u8) -> u8 {
+        return wrap_mul_u64(*self as u64, other as u64) as u8;
+    }
+    export fn wrap_neg(&self) -> u8 {
+        return wrap_neg_u64(*self as u64) as u8;
+    }
+    export fn sat_add(&self, other: u8) -> u8 {
+        return sat_add_unsigned<u8>(*self, other, 0u8, U8_MAX);
+    }
+    export fn sat_sub(&self, other: u8) -> u8 {
+        return sat_sub_unsigned<u8>(*self, other, 0u8);
+    }
+    export fn sat_mul(&self, other: u8) -> u8 {
+        return sat_mul_unsigned<u8>(*self, other, 0u8, U8_MAX);
+    }
+    export fn sat_neg(&self) -> u8 {
+        return sat_neg_unsigned<u8>(*self, 0u8);
+    }
+}
+
+methods u16 {
+    export fn try_add(&self, other: u16) -> Maybe<u16> {
+        return try_add_unsigned<u16>(*self, other, 0u16, U16_MAX);
+    }
+    export fn try_sub(&self, other: u16) -> Maybe<u16> {
+        return try_sub_unsigned<u16>(*self, other, 0u16);
+    }
+    export fn try_mul(&self, other: u16) -> Maybe<u16> {
+        return try_mul_unsigned<u16>(*self, other, 0u16, U16_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<u16> {
+        return try_neg_unsigned<u16>(*self, 0u16);
+    }
+    export fn wrap_add(&self, other: u16) -> u16 {
+        return wrap_add_u64(*self as u64, other as u64) as u16;
+    }
+    export fn wrap_sub(&self, other: u16) -> u16 {
+        return wrap_sub_u64(*self as u64, other as u64) as u16;
+    }
+    export fn wrap_mul(&self, other: u16) -> u16 {
+        return wrap_mul_u64(*self as u64, other as u64) as u16;
+    }
+    export fn wrap_neg(&self) -> u16 {
+        return wrap_neg_u64(*self as u64) as u16;
+    }
+    export fn sat_add(&self, other: u16) -> u16 {
+        return sat_add_unsigned<u16>(*self, other, 0u16, U16_MAX);
+    }
+    export fn sat_sub(&self, other: u16) -> u16 {
+        return sat_sub_unsigned<u16>(*self, other, 0u16);
+    }
+    export fn sat_mul(&self, other: u16) -> u16 {
+        return sat_mul_unsigned<u16>(*self, other, 0u16, U16_MAX);
+    }
+    export fn sat_neg(&self) -> u16 {
+        return sat_neg_unsigned<u16>(*self, 0u16);
+    }
+}
+
+methods u32 {
+    export fn try_add(&self, other: u32) -> Maybe<u32> {
+        return try_add_unsigned<u32>(*self, other, 0u32, U32_MAX);
+    }
+    export fn try_sub(&self, other: u32) -> Maybe<u32> {
+        return try_sub_unsigned<u32>(*self, other, 0u32);
+    }
+    export fn try_mul(&self, other: u32) -> Maybe<u32> {
+        return try_mul_unsigned<u32>(*self, other, 0u32, U32_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<u32> {
+        return try_neg_unsigned<u32>(*self, 0u32);
+    }
+    export fn wrap_add(&self, other: u32) -> u32 {
+        return wrap_add_u64(*self as u64, other as u64) as u32;
+    }
+    export fn wrap_sub(&self, other: u32) -> u32 {
+        return wrap_sub_u64(*self as u64, other as u64) as u32;
+    }
+    export fn wrap_mul(&self, other: u32) -> u32 {
+        return wrap_mul_u64(*self as u64, other as u64) as u32;
+    }
+    export fn wrap_neg(&self) -> u32 {
+        return wrap_neg_u64(*self as u64) as u32;
+    }
+    export fn sat_add(&self, other: u32) -> u32 {
+        return sat_add_unsigned<u32>(*self, other, 0u32, U32_MAX);
+    }
+    export fn sat_sub(&self, other: u32) -> u32 {
+        return sat_sub_unsigned<u32>(*self, other, 0u32);
+    }
+    export fn sat_mul(&self, other: u32) -> u32 {
+        return sat_mul_unsigned<u32>(*self, other, 0u32, U32_MAX);
+    }
+    export fn sat_neg(&self) -> u32 {
+        return sat_neg_unsigned<u32>(*self, 0u32);
+    }
+}
+
+methods u64 {
+    export fn try_add(&self, other: u64) -> Maybe<u64> {
+        return try_add_unsigned<u64>(*self, other, 0u64, U64_MAX);
+    }
+    export fn try_sub(&self, other: u64) -> Maybe<u64> {
+        return try_sub_unsigned<u64>(*self, other, 0u64);
+    }
+    export fn try_mul(&self, other: u64) -> Maybe<u64> {
+        return try_mul_unsigned<u64>(*self, other, 0u64, U64_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<u64> {
+        return try_neg_unsigned<u64>(*self, 0u64);
+    }
+    export fn wrap_add(&self, other: u64) -> u64 {
+        return wrap_add_u64(*self, other);
+    }
+    export fn wrap_sub(&self, other: u64) -> u64 {
+        return wrap_sub_u64(*self, other);
+    }
+    export fn wrap_mul(&self, other: u64) -> u64 {
+        return wrap_mul_u64(*self, other);
+    }
+    export fn wrap_neg(&self) -> u64 {
+        return wrap_neg_u64(*self);
+    }
+    export fn sat_add(&self, other: u64) -> u64 {
+        return sat_add_unsigned<u64>(*self, other, 0u64, U64_MAX);
+    }
+    export fn sat_sub(&self, other: u64) -> u64 {
+        return sat_sub_unsigned<u64>(*self, other, 0u64);
+    }
+    export fn sat_mul(&self, other: u64) -> u64 {
+        return sat_mul_unsigned<u64>(*self, other, 0u64, U64_MAX);
+    }
+    export fn sat_neg(&self) -> u64 {
+        return sat_neg_unsigned<u64>(*self, 0u64);
+    }
+}
+
+methods usize {
+    export fn try_add(&self, other: usize) -> Maybe<usize> {
+        return try_add_unsigned<usize>(*self, other, 0usize, USIZE_MAX);
+    }
+    export fn try_sub(&self, other: usize) -> Maybe<usize> {
+        return try_sub_unsigned<usize>(*self, other, 0usize);
+    }
+    export fn try_mul(&self, other: usize) -> Maybe<usize> {
+        return try_mul_unsigned<usize>(*self, other, 0usize, USIZE_MAX);
+    }
+    export fn try_neg(&self) -> Maybe<usize> {
+        return try_neg_unsigned<usize>(*self, 0usize);
+    }
+    export fn wrap_add(&self, other: usize) -> usize {
+        return wrap_add_u64(*self as u64, other as u64) as usize;
+    }
+    export fn wrap_sub(&self, other: usize) -> usize {
+        return wrap_sub_u64(*self as u64, other as u64) as usize;
+    }
+    export fn wrap_mul(&self, other: usize) -> usize {
+        return wrap_mul_u64(*self as u64, other as u64) as usize;
+    }
+    export fn wrap_neg(&self) -> usize {
+        return wrap_neg_u64(*self as u64) as usize;
+    }
+    export fn sat_add(&self, other: usize) -> usize {
+        return sat_add_unsigned<usize>(*self, other, 0usize, USIZE_MAX);
+    }
+    export fn sat_sub(&self, other: usize) -> usize {
+        return sat_sub_unsigned<usize>(*self, other, 0usize);
+    }
+    export fn sat_mul(&self, other: usize) -> usize {
+        return sat_mul_unsigned<usize>(*self, other, 0usize, USIZE_MAX);
+    }
+    export fn sat_neg(&self) -> usize {
+        return sat_neg_unsigned<usize>(*self, 0usize);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Generic conversions (`narrow` / `wrap` / `sat` / `approx`).
+// ---------------------------------------------------------------------------
+
+// Number of value bits in T (1..=64), discovered without sizeof so it is
+// portable across 32/64-bit targets.
+fn bits_of<T: copy + eq + ord>() -> i64 {
+    let z: T = 0 as T;
+    let mut one: T = 1 as T;
+    let mut n: i64 = 0;
+    while (!(one == z)) {
+        one = one << (1 as T);
+        n += 1;
+        if (n > 64) { return 0; }
+    }
+    return n;
+}
+
+fn is_unsigned_ty<T: copy + eq + ord>() -> bool {
+    let z: T = 0 as T;
+    return (~z) > z;
+}
+
+fn max_positive_u64<U: copy + eq + ord>() -> u64 {
+    let bits = bits_of<U>();
+    if (is_unsigned_ty<U>()) {
+        if (bits >= 64) { return ~0u64; }
+        return (1u64 << (bits as u64)) - 1u64;
+    }
+    if (bits >= 64) { return 9223372036854775807u64; }
+    return (1u64 << ((bits - 1) as u64)) - 1u64;
+}
+
+fn max_signed_i64<U: copy + eq + ord>() -> i64 {
+    let bits = bits_of<U>();
+    if (bits >= 64) { return 9223372036854775807i64; }
+    return (1i64 << ((bits - 1) as i64)) - 1i64;
+}
+
+fn min_signed_i64<U: copy + eq + ord>() -> i64 {
+    let bits = bits_of<U>();
+    if (bits >= 64) { return -9223372036854775807i64 - 1i64; }
+    return -(1i64 << ((bits - 1) as i64));
+}
+
+// Convert only when the value is representable in U; otherwise `Empty`.
+export fn narrow<T: copy + eq + ord, U: copy + eq + ord>(x: T) -> Maybe<U> {
+    if (is_unsigned_ty<T>()) {
+        let v: u64 = x as u64;
+        if (v > max_positive_u64<U>()) { return Empty; }
+        return Has(x as U);
+    }
+    let v: i64 = x as i64;
+    if (is_unsigned_ty<U>()) {
+        if (v < 0i64) { return Empty; }
+        let uv = v as u64;
+        if (uv > max_positive_u64<U>()) { return Empty; }
+        return Has(x as U);
+    }
+    let umin = min_signed_i64<U>();
+    let umax = max_signed_i64<U>();
+    if (v < umin || v > umax) { return Empty; }
+    return Has(x as U);
+}
+
+// Keep the low bits of the value in U (two's-complement truncation).
+export fn wrap<T: copy, U: copy>(x: T) -> U {
+    return x as U;
+}
+
+// Convert with clamping: out-of-range values become U's minimum or maximum.
+export fn sat<T: copy + eq + ord, U: copy + eq + ord>(x: T) -> U {
+    if (is_unsigned_ty<T>()) {
+        let v: u64 = x as u64;
+        let umax = max_positive_u64<U>();
+        if (v > umax) { return umax as U; }
+        return x as U;
+    }
+    let v: i64 = x as i64;
+    if (is_unsigned_ty<U>()) {
+        if (v < 0i64) { return 0 as U; }
+        let uv = v as u64;
+        let umax = max_positive_u64<U>();
+        if (uv > umax) { return umax as U; }
+        return x as U;
+    }
+    let umin = min_signed_i64<U>();
+    let umax = max_signed_i64<U>();
+    if (v < umin) { return umin as U; }
+    if (v > umax) { return umax as U; }
+    return x as U;
+}
+
+// Nearest representable value when converting between numeric kinds (the
+// language's `as` cast semantics for integers/floats).
+export fn approx<T: copy, F: copy>(x: T) -> F {
+    return x as F;
+}

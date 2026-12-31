@@ -23,8 +23,9 @@ freestanding mode. The
 compiler discovers the macro modules by scanning for unqualified prelude
 spellings, merges them under their normal module namespaces, and resolves
 unqualified calls to those qualified macros only when no user macro of the
-same name exists. The existing diagnostic renderer in `core/fmt.hr` must keep
-its output stable. `String` currently lives in `core/str.hr`; `alloc/string.hr`
+same name exists. The renderer lives in `library/alloc/diagfmt.hr` and must keep its output
+stable. Owned `String` lives in `library/alloc/string.hr`; `library/core/str.hr`
+holds the allocation-free `&str` views and UTF-8 helpers.
 provides `#format` without moving that type as part of this change.
 
 ## Intrinsic and ordering

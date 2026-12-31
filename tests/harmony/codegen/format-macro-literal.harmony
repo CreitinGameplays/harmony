@@ -1,9 +1,10 @@
 // EXPECT: 0
 import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 fn main() -> i32 {
-    let mut text = str::String::make();
+    let mut text = string::String::make();
     #fmt::write(&mut text, "");
     #fmt::write(&mut text, "héllo {{world}}");
     if (text.as_str() != "héllo {world}") { return 1; }

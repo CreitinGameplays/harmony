@@ -1,5 +1,6 @@
 // harmony/ast/print.hr — byte-identical AST dumper (roadmap/harmony R3).
 import "../../library/core/str.hr";
+import "../../library/alloc/string.hr";
 //
 // Prints one node per line, children indented two spaces per level, in the
 // order a/b/c/kids/kids2. The node's tail is `sval` (when set) followed by
@@ -8,12 +9,12 @@ import "../../library/core/str.hr";
 // file must produce the same bytes.
 import "node.hr";
 
-fn indent(mut out: str::String, depth: usize) {
+fn indent(mut out: string::String, depth: usize) {
     let mut i: usize = 0;
     while (i < depth) { out.push("  "); i += 1; }
 }
 
-fn print_node(ns: &node::Nodes, out: &mut str::String, h: i32, depth: usize) {
+fn print_node(ns: &node::Nodes, out: &mut string::String, h: i32, depth: usize) {
     if (h < 0) { return; }
     let n = node::ref(ns, h);
     indent(*out, depth);
@@ -47,8 +48,8 @@ fn print_node(ns: &node::Nodes, out: &mut str::String, h: i32, depth: usize) {
     }
 }
 
-export fn dump(ns: &node::Nodes, root: i32) -> str::String {
-    let mut out: str::String = str::String::make();
+export fn dump(ns: &node::Nodes, root: i32) -> string::String {
+    let mut out: string::String = string::String::make();
     print_node(ns, &mut out, root, 0);
     return out;
 }

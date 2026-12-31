@@ -6,7 +6,8 @@
 // on POSIX; future backends use their native process API). This file contains
 // no platform-specific process logic.
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/std/sys.hr";
 
 export const EXIT_OK: i32 = 0;
@@ -16,15 +17,15 @@ export const EXIT_TRAP: i32 = 70;
 
 // A NULL-terminated argument vector for exec/spawn. argv[0] is the program.
 export struct ArgList {
-    items: vec::Vec<str::String>;
+    items: vec::Vec<string::String>;
 }
 
 export fn args_make() -> ArgList {
-    return ArgList { .items = vec::Vec<str::String>::make() };
+    return ArgList { .items = vec::Vec<string::String>::make() };
 }
 
 export fn args_push(a: &mut ArgList, s: &str) {
-    let mut copy_s: str::String = str::String::make();
+    let mut copy_s: string::String = string::String::make();
     copy_s.push(s);
     a.items.push(copy_s);
 }
@@ -32,7 +33,7 @@ export fn args_push(a: &mut ArgList, s: &str) {
 // Builds argv as an array of machine-word pointers. The C ABI's `char**` is
 // represented as `i64*`; every word is either a NUL-terminated string pointer
 // or zero.
-fn pointer_array(items: &vec::Vec<str::String>) -> raw mut i64 {
+fn pointer_array(items: &vec::Vec<string::String>) -> raw mut i64 {
     let mut out: raw mut i64 = Raw::null<i64>();
     unchecked("the allocation has one extra word for the NULL terminator") {
         out = alloc<i64>(items.len() + 1);
@@ -92,13 +93,13 @@ export fn spawn(a: &ArgList, log_path: &str) -> i32 {
 
 export struct WorkerPool {
     pids: vec::Vec<i32>;
-    paths: vec::Vec<str::String>;
+    paths: vec::Vec<string::String>;
 }
 
 export fn workers_make() -> WorkerPool {
     return WorkerPool {
         .pids = vec::Vec<i32>::make(),
-        .paths = vec::Vec<str::String>::make(),
+        .paths = vec::Vec<string::String>::make(),
     };
 }
 
@@ -109,7 +110,7 @@ export fn worker_spawn(p: &mut WorkerPool, path: &str) -> i32 {
     if (pid < 0) { return -1; }
     if (pid == 0) { return 1; }
     p.pids.push(pid);
-    let mut copy_path: str::String = str::String::make();
+    let mut copy_path: string::String = string::String::make();
     copy_path.push(path);
     p.paths.push(copy_path);
     return 0;

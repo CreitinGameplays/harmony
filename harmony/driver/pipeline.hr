@@ -4,10 +4,12 @@
 // resolve, type-check, and (for build/run/emit-llvm) lower to LLVM IR. The
 // generated IR stays in memory and is piped to clang on stdin, so the default
 // path never creates a `.ll` temporary file (docs/harmony.md §19.4).
-import "../../library/core/mem.hr";
+import "../../harmony/driver/arena.hr";
 import "../../library/core/fmt.hr";
+import "../../library/alloc/diagfmt.hr";
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/std/sys.hr";
 import "../../library/std/llvm.hr";
 import "../../harmony/ast/node.hr";
@@ -32,12 +34,12 @@ import "process.hr";
 struct Discovery {
     ok: i32;                    // 0 = all modules found
     mods: vec::Vec<loader::Module>;
-    prelude: vec::Vec<str::String>;
+    prelude: vec::Vec<string::String>;
     root: &str;
     missing: &str;
 }
 
-fn already_seen(visited: &mut vec::Vec<str::String>, path: &str) -> bool {
+fn already_seen(visited: &mut vec::Vec<string::String>, path: &str) -> bool {
     let mut i: usize = 0;
     while (i < visited.len()) {
         if (visited.get(i).as_str() == path) { return true; }
@@ -48,8 +50,8 @@ fn already_seen(visited: &mut vec::Vec<str::String>, path: &str) -> bool {
 
 // Parses one module only to discover its imports. The loader parses it again
 // when it builds the merged program.
-fn module_imports(src: &str, path: &str) -> vec::Vec<str::String> {
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+fn module_imports(src: &str, path: &str) -> vec::Vec<string::String> {
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut ns: node::Nodes = node::nodes_make();
     let mut lx: ctx::Ctx = ctx::make(src, path);
     scan::scan(&mut lx, &mut arena);
@@ -61,10 +63,10 @@ fn module_imports(src: &str, path: &str) -> vec::Vec<str::String> {
 // Adds a module and its transitive imports. Returns 0, or -1 with `missing`
 // set to the path that could not be read.
 fn discover_module(path: &str, mods: &mut vec::Vec<loader::Module>,
-                   visited: &mut vec::Vec<str::String>,
-                   missing: &mut str::String) -> i32 {
+                   visited: &mut vec::Vec<string::String>,
+                   missing: &mut string::String) -> i32 {
     if (already_seen(visited, path)) { return 0; }
-    let mut seen: str::String = str::String::make();
+    let mut seen: string::String = string::String::make();
     seen.push(path);
     visited.push(seen);
     let file = sys::read_file(path);
@@ -115,9 +117,9 @@ fn source_has_macro_call(src: &str, name: &str) -> bool {
     return false;
 }
 
-fn add_prelude_path(d: &mut Discovery, visited: &mut vec::Vec<str::String>,
-                    missing: &mut str::String, path: &str) -> i32 {
-    let mut p: str::String = str::String::make();
+fn add_prelude_path(d: &mut Discovery, visited: &mut vec::Vec<string::String>,
+                    missing: &mut string::String, path: &str) -> i32 {
+    let mut p: string::String = string::String::make();
     // Module identity is the normalized path string. An absolute root makes
     // every imported module absolute, so the implicit prelude must use the
     // same normalized form or the same library file would be merged twice
@@ -137,12 +139,12 @@ fn discover(root: &str, freestanding: i32, with_alloc: i32,
     let mut d = Discovery {
         .ok = 0,
         .mods = vec::Vec<loader::Module>::make(),
-        .prelude = vec::Vec<str::String>::make(),
+        .prelude = vec::Vec<string::String>::make(),
         .root = root,
         .missing = "",
     };
-    let mut visited: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut missing: str::String = str::String::make();
+    let mut visited: vec::Vec<string::String> = vec::Vec<string::String>::make();
+    let mut missing: string::String = string::String::make();
     if (discover_module(root, &mut d.mods, &mut visited, &mut missing) != 0) {
         d.ok = -1;
         d.missing = missing.as_str();
@@ -364,7 +366,7 @@ fn clang_runtime_args(obj: &str) -> process::ArgList {
     return a;
 }
 
-fn clang_link_args(objs: &vec::Vec<str::String>, output: &str) -> process::ArgList {
+fn clang_link_args(objs: &vec::Vec<string::String>, output: &str) -> process::ArgList {
     let mut a = process::args_make();
     process::args_push(&mut a, clang_path());
     let mut i: usize = 0;
@@ -379,7 +381,7 @@ fn clang_link_args(objs: &vec::Vec<str::String>, output: &str) -> process::ArgLi
     return a;
 }
 
-fn finish_logs(pids: &vec::Vec<i32>, logs: &vec::Vec<str::String>) -> i32 {
+fn finish_logs(pids: &vec::Vec<i32>, logs: &vec::Vec<string::String>) -> i32 {
     let mut bad: i32 = 0;
     let mut i: usize = 0;
     while (i < pids.len()) {
@@ -397,7 +399,7 @@ fn finish_logs(pids: &vec::Vec<i32>, logs: &vec::Vec<str::String>) -> i32 {
     return bad;
 }
 
-fn cleanup_objects(objs: &vec::Vec<str::String>) {
+fn cleanup_objects(objs: &vec::Vec<string::String>) {
     let mut i: usize = 0;
     while (i < objs.len()) {
         sys::unlink(objs.get(i).as_str());
@@ -405,20 +407,20 @@ fn cleanup_objects(objs: &vec::Vec<str::String>) {
     }
 }
 
-fn compile_chunks(chunks: &vec::Vec<str::String>, output: &str,
+fn compile_chunks(chunks: &vec::Vec<string::String>, output: &str,
                   opt: &str) -> i32 {
     let mut pids: vec::Vec<i32> = vec::Vec<i32>::make();
-    let mut logs: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut objs: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut logs: vec::Vec<string::String> = vec::Vec<string::String>::make();
+    let mut objs: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let mut i: usize = 0;
     while (i < chunks.len()) {
         let obj = object_path("-obj-");
-        let mut obj_name: str::String = str::String::make();
+        let mut obj_name: string::String = string::String::make();
         obj_name.push(obj);
         obj_name.push_i64(i as i64);
         obj_name.push(".o");
         let log_path = object_path("-clang-");
-        let mut log_name: str::String = str::String::make();
+        let mut log_name: string::String = string::String::make();
         log_name.push(log_path);
         log_name.push_i64(i as i64);
         log_name.push(".log");
@@ -438,10 +440,10 @@ fn compile_chunks(chunks: &vec::Vec<str::String>, output: &str,
         return -1;
     }
     let rt_obj = object_path("-rt.o");
-    let mut rt_name: str::String = str::String::make();
+    let mut rt_name: string::String = string::String::make();
     rt_name.push(rt_obj);
     let rt_log = object_path("-rt.log");
-    let mut rt_log_name: str::String = str::String::make();
+    let mut rt_log_name: string::String = string::String::make();
     rt_log_name.push(rt_log);
     let rt_args = clang_runtime_args(rt_name.as_str());
     let rt_pid = process::spawn_input_begin(&rt_args, "", rt_log_name.as_str());
@@ -483,14 +485,14 @@ fn fs_target(t: &str) -> &str {
 }
 
 fn fs_target_flag(t: &str) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("--target=");
     s.push(fs_target(t));
     return s.as_str();
 }
 
 fn fs_link_flag(prefix: &str, value: &str) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(prefix);
     s.push(value);
     return s.as_str();
@@ -536,7 +538,7 @@ fn fs_mem_args(obj: &str, target: &str) -> process::ArgList {
     return a;
 }
 
-fn fs_link_args(objs: &vec::Vec<str::String>, output: &str, entry: &str,
+fn fs_link_args(objs: &vec::Vec<string::String>, output: &str, entry: &str,
                 target: &str, linker_script: &str, link_obj: &str) -> process::ArgList {
     let mut a = process::args_make();
     process::args_push(&mut a, clang_path());
@@ -582,8 +584,8 @@ fn build_freestanding(ir: &str, output: &str, opt: &str, entry: &str,
     let mut rc = process::spawn_with_input(&a, ir, log);
     if (rc != 0) { print_clang_error(log); sys::unlink_if_empty(log); return rc; }
     sys::unlink_if_empty(log);
-    let mut objs: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut o1: str::String = str::String::make();
+    let mut objs: vec::Vec<string::String> = vec::Vec<string::String>::make();
+    let mut o1: string::String = string::String::make();
     o1.push(obj);
     objs.push(o1);
     if (no_rt_mem == 0) {
@@ -593,7 +595,7 @@ fn build_freestanding(ir: &str, output: &str, opt: &str, entry: &str,
         let mrc = process::spawn_with_input(&ma, "", alog);
         if (mrc != 0) { print_clang_error(alog); sys::unlink_if_empty(alog); return mrc; }
         sys::unlink_if_empty(alog);
-        let mut o2: str::String = str::String::make();
+        let mut o2: string::String = string::String::make();
         o2.push(mem);
         objs.push(o2);
     }
@@ -613,15 +615,15 @@ fn build_freestanding(ir: &str, output: &str, opt: &str, entry: &str,
 // Linking uses `ld` with the host's crt/libc paths discovered at build time;
 // no clang process is spawned. `emit-llvm` keeps the original text path.
 
-fn link_llvm_objects(objs: &vec::Vec<str::String>, output: &str,
+fn link_llvm_objects(objs: &vec::Vec<string::String>, output: &str,
                      need_core: i32) -> i32 {
-    let mut all: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut rt: str::String = str::String::make(); rt.push("build/llvmc.o"); all.push(rt);
-    let mut hm: str::String = str::String::make(); hm.push("build/hostrt.o"); all.push(hm);
-    let mut mn: str::String = str::String::make(); mn.push("build/hostmain.o"); all.push(mn);
+    let mut all: vec::Vec<string::String> = vec::Vec<string::String>::make();
+    let mut rt: string::String = string::String::make(); rt.push("build/llvmc.o"); all.push(rt);
+    let mut hm: string::String = string::String::make(); hm.push("build/hostrt.o"); all.push(hm);
+    let mut mn: string::String = string::String::make(); mn.push("build/hostmain.o"); all.push(mn);
     let mut i: usize = 0;
     while (i < objs.len()) {
-        let mut copy_s: str::String = str::String::make();
+        let mut copy_s: string::String = string::String::make();
         copy_s.push(objs.get(i).as_str());
         all.push(copy_s);
         i += 1;
@@ -646,8 +648,8 @@ fn compile_llvmc(ir: &str, output: &str, opt: &str, need_core: i32) -> i32 {
         sys::unlink(obj);
         return process::EXIT_STOP;
     }
-    let mut objs: vec::Vec<str::String> = vec::Vec<str::String>::make();
-    let mut copy_obj: str::String = str::String::make();
+    let mut objs: vec::Vec<string::String> = vec::Vec<string::String>::make();
+    let mut copy_obj: string::String = string::String::make();
     copy_obj.push(obj);
     objs.push(copy_obj);
     let link_rc = link_llvm_objects(&objs, output, need_core);
@@ -658,14 +660,14 @@ fn compile_llvmc(ir: &str, output: &str, opt: &str, need_core: i32) -> i32 {
 // Parallel native backend. Each worker parses and optimises one self-contained
 // chunk in its own process; libLLVM is initialised after the fork, so there is
 // no shared mutable LLVM state. The parent links every object in order.
-fn compile_llvmc_chunks(chunks: &vec::Vec<str::String>, output: &str,
+fn compile_llvmc_chunks(chunks: &vec::Vec<string::String>, output: &str,
                         opt: &str, need_core: i32) -> i32 {
     let mut pool = process::workers_make();
-    let mut objs: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut objs: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let mut i: usize = 0;
     while (i < chunks.len()) {
         let obj = object_path("-llvm-");
-        let mut obj_name: str::String = str::String::make();
+        let mut obj_name: string::String = string::String::make();
         obj_name.push(obj);
         obj_name.push_i64(i as i64);
         obj_name.push(".o");
@@ -698,7 +700,7 @@ fn compile_llvmc_chunks(chunks: &vec::Vec<str::String>, output: &str,
     return rc;
 }
 
-fn render_diags(ds: &vec::Vec<fmt::Diag>, format: i32, all: i32,
+fn render_diags(ds: &vec::Vec<diagfmt::Diag>, format: i32, all: i32,
                 ascii: i32, no_color: i32) {
     // Colour is decoration only (§16.3). It is on for an interactive terminal
     // unless the user asks for ASCII, plain output, or sets NO_COLOR.
@@ -721,7 +723,7 @@ export fn dump_tokens(path: &str, format: i32, all: i32,
         #eprintln("harmony: module not found: {}", path);
         return process::EXIT_USAGE;
     }
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut lx: ctx::Ctx = ctx::make(file.data, path);
     scan::scan(&mut lx, &mut arena);
     render_diags(&lx.diags, format, all, ascii, no_color);
@@ -742,7 +744,7 @@ export fn dump_ast(path: &str, format: i32, all: i32,
         #eprintln("harmony: module not found: {}", path);
         return process::EXIT_USAGE;
     }
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut lx: ctx::Ctx = ctx::make(file.data, path);
     scan::scan(&mut lx, &mut arena);
     let mut ns: node::Nodes = node::nodes_make();
@@ -760,8 +762,8 @@ export fn dump_ast(path: &str, format: i32, all: i32,
 // The C11 backend is deferred (docs: M7). Keep the legacy CLI surface honest:
 // `emit-c` reports a structured ICE-01 instead of being parsed as an input.
 export fn emit_c_stub(format: i32, all: i32, ascii: i32, no_color: i32) -> i32 {
-    let mut ds: vec::Vec<fmt::Diag> = vec::Vec<fmt::Diag>::make();
-    ds.push(fmt::diag("ICE-01", fmt::Severity::Stop, "the C backend is not implemented",
+    let mut ds: vec::Vec<diagfmt::Diag> = vec::Vec<diagfmt::Diag>::make();
+    ds.push(diagfmt::diag("ICE-01", diagfmt::Severity::Stop, "the C backend is not implemented",
                       "The C11 cross-check backend lands with M7; use the LLVM backend.",
                       "", 0u32, 0u32));
     render_diags(&ds, format, all, ascii, no_color);
@@ -789,8 +791,8 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
             #eprintln("harmony: module not found: {}", d.missing);
             return process::EXIT_USAGE;
         }
-        let mut ds: vec::Vec<fmt::Diag> = vec::Vec<fmt::Diag>::make();
-        ds.push(fmt::diag("NAME-04", fmt::Severity::Stop, "module not found",
+        let mut ds: vec::Vec<diagfmt::Diag> = vec::Vec<diagfmt::Diag>::make();
+        ds.push(diagfmt::diag("NAME-04", diagfmt::Severity::Stop, "module not found",
                           "The imported file does not exist.", d.missing,
                           1u32, 0u32));
         render_diags(&ds, format, all, ascii, no_color);
@@ -801,7 +803,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
     }
     let need_core = uses_llvmc(&d.mods);
 
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut ns: node::Nodes = node::nodes_make();
     let loaded = loader::load_with_prelude(&mut ns, &mut arena, &d.mods, root,
                                           &d.prelude);
@@ -943,10 +945,10 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         let full = emit::emit_module(&mut c, loaded.program, jobs);
         if (str::find(full, "hc_llvm_") >= 0) {
             let obj = object_path("-clang.o");
-            let mut obj_name: str::String = str::String::make();
+            let mut obj_name: string::String = string::String::make();
             obj_name.push(obj);
             if (compile_clang_object(full, obj_name.as_str(), opt) == 0) {
-                let mut objs: vec::Vec<str::String> = vec::Vec<str::String>::make();
+                let mut objs: vec::Vec<string::String> = vec::Vec<string::String>::make();
                 objs.push(obj_name);
                 rc = link_llvm_objects(&objs, binary, 1);
             } else {

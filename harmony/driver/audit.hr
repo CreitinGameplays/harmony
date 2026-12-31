@@ -3,9 +3,10 @@
 // Audit is a read-only report: it parses the source and lists every
 // `unchecked` block and `unchecked fn` contract. It never type-checks, so a
 // site is visible even when the surrounding program does not compile.
-import "../../library/core/mem.hr";
+import "../../harmony/driver/arena.hr";
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/std/sys.hr";
 import "../../harmony/ast/node.hr";
 import "../../harmony/lexer/token.hr";
@@ -97,8 +98,8 @@ fn collect_sites(ns: &node::Nodes, h: i32, src: &str,
     }
 }
 
-fn json_string(s: &str) -> str::String {
-    let mut out: str::String = str::String::make();
+fn json_string(s: &str) -> string::String {
+    let mut out: string::String = string::String::make();
     out.push("\"");
     let b = s.as_bytes();
     let mut i: usize = 0;
@@ -130,7 +131,7 @@ export fn run(input: &str, format: i32) -> i32 {
         #eprintln("harmony: source not found: {}", input);
         return 2;
     }
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut ns: node::Nodes = node::nodes_make();
     let mut lx: ctx::Ctx = ctx::make(file.data, input);
     scan::scan(&mut lx, &mut arena);

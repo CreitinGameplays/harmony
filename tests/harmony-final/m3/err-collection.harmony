@@ -1,5 +1,5 @@
 // M3: a borrow of a collection element borrows the whole collection.
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/vec.hr";
 
 fn main() -> i32 {
     let mut v: vec::Vec<i32> = vec::Vec<i32>::make();

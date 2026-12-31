@@ -1,0 +1,62 @@
+// library/core/cmp.hr — ordering and the generic min/max/clamp helpers.
+//
+// `Ordering` is an ordinary library enum (not compiler magic), used by the
+// comparison protocol and by library algorithms. The helpers require only the
+// built-in `ord` bound, so they work for integers, text, and user types with
+// comparison support.
+export copy enum Ordering {
+    Less,
+    Equal,
+    Greater,
+}
+
+methods Ordering {
+    export fn name(&self) -> &str {
+        switch (*self) {
+            case Less: { return "Less"; }
+            case Equal: { return "Equal"; }
+            case Greater: { return "Greater"; }
+        }
+        return "Equal";
+    }
+
+    export fn reverse(&self) -> Ordering {
+        switch (*self) {
+            case Less: { return Greater; }
+            case Equal: { return Equal; }
+            case Greater: { return Less; }
+        }
+        return Equal;
+    }
+
+    export fn is_less(&self) -> bool { return *self == Less; }
+    export fn is_equal(&self) -> bool { return *self == Equal; }
+    export fn is_greater(&self) -> bool { return *self == Greater; }
+}
+
+// Compare two values with the `<`/`>` operators.
+export fn compare<T: ord>(a: T, b: T) -> Ordering {
+    if (a < b) { return Less; }
+    if (a > b) { return Greater; }
+    return Equal;
+}
+
+// The smaller of two values (returns `a` when they compare equal).
+export fn min<T: ord + copy>(a: T, b: T) -> T {
+    if (a < b) { return a; }
+    return b;
+}
+
+// The larger of two values (returns `b` when they compare equal).
+export fn max<T: ord + copy>(a: T, b: T) -> T {
+    if (a > b) { return a; }
+    return b;
+}
+
+// Clamp `x` into `[lo, hi]`. If `lo > hi` the bounds are crossed; callers
+// must keep `lo <= hi` (the result then follows the upper bound first).
+export fn clamp<T: ord + copy>(x: T, lo: T, hi: T) -> T {
+    if (x < lo) { return lo; }
+    if (x > hi) { return hi; }
+    return x;
+}

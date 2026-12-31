@@ -5,7 +5,7 @@ struct Owner { id: i32; }
 
 methods Owner {
     fn cleanup(&mut self) { #print("drop {}\n", self.id); }
-    fn show(&self, sink: &mut str::String) { sink.write_str("owned"); }
+    fn show(&self, sink: &mut string::String) { sink.write_str("owned"); }
 }
 
 fn main() -> i32 {

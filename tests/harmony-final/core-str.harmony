@@ -1,6 +1,7 @@
 // EXPECT: 42
 // library/core/str.hr — text queries and the growable `String`.
 import "../../library/core/str.hr";
+import "../../library/alloc/string.hr";
 
 fn classification() -> i32 {
     if (!str::is_digit(48u8)) { return 1; }
@@ -46,7 +47,7 @@ fn queries() -> i32 {
 }
 
 fn numbers() -> i32 {
-    let mut b: str::String = str::String::make();
+    let mut b: string::String = string::String::make();
     b.push_i64(0);
     if (b.as_str() != "0") { return 1; }
     b.clear();
@@ -74,7 +75,7 @@ fn numbers() -> i32 {
 }
 
 fn building() -> i32 {
-    let mut b: str::String = str::String::make();
+    let mut b: string::String = string::String::make();
     if (!b.is_empty()) { return 1; }
     b.push("harmony");
     if (b.len() != 7) { return 2; }

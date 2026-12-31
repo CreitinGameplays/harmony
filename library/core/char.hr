@@ -1,0 +1,219 @@
+// library/core/char.hr — Unicode scalar values: conversion and classification.
+//
+// `char` is a Unicode scalar value (0..=0x10FFFF excluding surrogates). It is
+// represented as a 32-bit value; this module is the safe library surface over
+// that representation. No allocation, no OS, no target-specific behavior.
+//
+// The classification/case tables below cover ASCII plus the major alphabetic
+// blocks (Latin-1/Extended, Greek, Cyrillic, Armenian, Hebrew, Arabic,
+// Devanagari, kana, CJK, Hangul) and Unicode whitespace. Full UCD tables can
+// replace these range checks later without changing the API.
+
+fn in_range(v: u32, lo: u32, hi: u32) -> bool {
+    return v >= lo && v <= hi;
+}
+
+// Build a `char` from a validated scalar range. The caller has checked the
+// value is not a surrogate and is <= 0x10FFFF.
+fn scalar(code: u32) -> char {
+    unchecked("caller validated a Unicode scalar value") {
+        return reinterpret<u32, char>(code);
+    }
+    return '?';
+}
+
+// 0x10FFFF (the largest Unicode scalar value).
+export const MAX_CODE: u32 = 1114111u32;
+
+// True when `code` is a valid Unicode scalar value (not a surrogate).
+export fn is_scalar(code: u32) -> bool {
+    if (code > MAX_CODE) { return false; }
+    if (code >= 55296u32 && code <= 57343u32) { return false; }
+    return true;
+}
+
+// Unicode scalar construction from a code point. `Empty` for surrogates and
+// values above U+10FFFF.
+export fn from_code(code: u32) -> Maybe<char> {
+    if (!is_scalar(code)) { return Empty; }
+    return Has(scalar(code));
+}
+
+// The code point of a scalar value.
+export fn to_code(c: char) -> u32 {
+    return c as u32;
+}
+
+// ---------------------------------------------------------------------------
+// ASCII helpers. These are total and allocation-free.
+// ---------------------------------------------------------------------------
+export fn is_ascii(c: char) -> bool { return (c as u32) <= 127u32; }
+export fn is_ascii_digit(c: char) -> bool {
+    let v = c as u32;
+    return v >= 48u32 && v <= 57u32;
+}
+export fn is_ascii_upper(c: char) -> bool {
+    let v = c as u32;
+    return v >= 65u32 && v <= 90u32;
+}
+export fn is_ascii_lower(c: char) -> bool {
+    let v = c as u32;
+    return v >= 97u32 && v <= 122u32;
+}
+export fn is_ascii_alpha(c: char) -> bool {
+    return is_ascii_upper(c) || is_ascii_lower(c);
+}
+export fn is_ascii_alnum(c: char) -> bool {
+    return is_ascii_alpha(c) || is_ascii_digit(c);
+}
+export fn is_ascii_hex_digit(c: char) -> bool {
+    let v = c as u32;
+    return is_ascii_digit(c)
+        || (v >= 97u32 && v <= 102u32)
+        || (v >= 65u32 && v <= 70u32);
+}
+export fn is_ascii_whitespace(c: char) -> bool {
+    let v = c as u32;
+    return v == 32u32 || v == 9u32 || v == 10u32 || v == 11u32
+        || v == 12u32 || v == 13u32;
+}
+export fn is_ascii_control(c: char) -> bool {
+    let v = c as u32;
+    return v < 32u32 || v == 127u32;
+}
+export fn is_ascii_punctuation(c: char) -> bool {
+    let v = c as u32;
+    if (is_ascii_alnum(c)) { return false; }
+    return v >= 33u32 && v <= 126u32;
+}
+
+// Hex digit value 0..15, or `Empty`.
+export fn hex_value(c: char) -> Maybe<u32> {
+    let v = c as u32;
+    if (v >= 48u32 && v <= 57u32) { return Has(v - 48u32); }
+    if (v >= 97u32 && v <= 102u32) { return Has(v - 87u32); }
+    if (v >= 65u32 && v <= 70u32) { return Has(v - 55u32); }
+    return Empty;
+}
+
+// Decimal digit value 0..9 for ASCII digits, or `Empty`.
+export fn digit_value(c: char) -> Maybe<u32> {
+    if (!is_ascii_digit(c)) { return Empty; }
+    return Has((c as u32) - 48u32);
+}
+
+// ---------------------------------------------------------------------------
+// Unicode classification (range-table subset; see module header).
+// ---------------------------------------------------------------------------
+export fn is_alphabetic(c: char) -> bool {
+    let v = c as u32;
+    if (v < 128u32) { return is_ascii_alpha(c); }
+    // Latin-1: letters excluding the two math symbols (0xD7, 0xF7).
+    if (v >= 192u32 && v <= 255u32) { return v != 215u32 && v != 247u32; }
+    if (in_range(v, 256u32, 383u32)) { return true; }      // Latin Extended-A/B
+    if (in_range(v, 384u32, 591u32)) { return true; }      // Latin Extended Additional
+    if (in_range(v, 880u32, 1023u32)) { return true; }     // Greek and Coptic
+    if (in_range(v, 1024u32, 1279u32)) { return true; }    // Cyrillic
+    if (in_range(v, 1329u32, 1366u32)) { return true; }    // Armenian
+    if (in_range(v, 1376u32, 1415u32)) { return true; }    // Hebrew
+    if (in_range(v, 1568u32, 1610u32)) { return true; }    // Arabic (letters)
+    if (in_range(v, 2304u32, 2431u32)) { return true; }    // Devanagari
+    if (in_range(v, 3040u32, 3129u32)) { return true; }    // Hiragana
+    if (in_range(v, 3136u32, 3183u32)) { return true; }    // Katakana (partial)
+    if (in_range(v, 19968u32, 40959u32)) { return true; }  // CJK Unified
+    if (in_range(v, 44032u32, 55203u32)) { return true; }  // Hangul syllables
+    return false;
+}
+
+export fn is_numeric(c: char) -> bool {
+    let v = c as u32;
+    if (is_ascii_digit(c)) { return true; }
+    if (in_range(v, 1632u32, 1641u32)) { return true; }    // Arabic-Indic digits
+    if (in_range(v, 2406u32, 2415u32)) { return true; }    // Devanagari digits
+    if (in_range(v, 65296u32, 65305u32)) { return true; }  // Fullwidth digits
+    return false;
+}
+
+export fn is_alphanumeric(c: char) -> bool {
+    return is_alphabetic(c) || is_numeric(c);
+}
+
+export fn is_whitespace(c: char) -> bool {
+    let v = c as u32;
+    if (is_ascii_whitespace(c)) { return true; }
+    if (v == 133u32 || v == 160u32 || v == 5760u32) { return true; }
+    if (v == 8192u32 || v == 8193u32 || v == 8194u32 || v == 8195u32
+        || v == 8196u32 || v == 8197u32 || v == 8198u32 || v == 8199u32
+        || v == 8200u32 || v == 8201u32 || v == 8202u32) { return true; }
+    if (v == 8232u32 || v == 8233u32 || v == 8239u32 || v == 8287u32) {
+        return true;
+    }
+    return v == 12288u32;
+}
+
+export fn is_control(c: char) -> bool {
+    let v = c as u32;
+    if (is_ascii_control(c)) { return true; }
+    return in_range(v, 128u32, 159u32);
+}
+
+export fn is_uppercase(c: char) -> bool {
+    let v = c as u32;
+    if (v < 128u32) { return is_ascii_upper(c); }
+    if (v >= 192u32 && v <= 222u32) { return v != 215u32; }   // À..Þ
+    if (v >= 913u32 && v <= 929u32) { return true; }          // Greek Α..Ω
+    if (v >= 931u32 && v <= 939u32) { return true; }          // Greek Σ..Ϋ
+    if (v >= 1040u32 && v <= 1071u32) { return true; }        // Cyrillic А..Я
+    if (v >= 256u32 && v <= 383u32) {
+        // Latin Extended: mostly even=upper, odd=lower.
+        return (v % 2u32) == 0u32;
+    }
+    return false;
+}
+
+export fn is_lowercase(c: char) -> bool {
+    let v = c as u32;
+    if (v < 128u32) { return is_ascii_lower(c); }
+    if (v >= 223u32 && v <= 255u32) { return v != 247u32; }   // ß..ÿ
+    if (v >= 945u32 && v <= 969u32) { return true; }          // Greek α..ω
+    if (v >= 1072u32 && v <= 1103u32) { return true; }        // Cyrillic а..я
+    if (v >= 256u32 && v <= 383u32) {
+        return (v % 2u32) == 1u32;
+    }
+    return false;
+}
+
+export fn to_ascii_upper(c: char) -> char {
+    if (!is_ascii_lower(c)) { return c; }
+    return scalar((c as u32) - 32u32);
+}
+
+export fn to_ascii_lower(c: char) -> char {
+    if (!is_ascii_upper(c)) { return c; }
+    return scalar((c as u32) + 32u32);
+}
+
+// Simple one-to-one Unicode case mappings (the full special-casing table for
+// multi-codepoint mappings remains future work).
+export fn to_uppercase(c: char) -> char {
+    let v = c as u32;
+    if (v < 128u32) { return to_ascii_upper(c); }
+    if (v >= 97u32 && v <= 122u32) { return scalar(v - 32u32); }
+    if (v >= 224u32 && v <= 254u32 && v != 247u32) { return scalar(v - 32u32); }
+    if (v == 255u32) { return scalar(376u32); }
+    if (v >= 945u32 && v <= 969u32) { return scalar(v - 32u32); }
+    if (v >= 1072u32 && v <= 1103u32) { return scalar(v - 32u32); }
+    if (v >= 256u32 && v <= 383u32 && (v % 2u32) == 1u32) { return scalar(v - 1u32); }
+    return c;
+}
+
+export fn to_lowercase(c: char) -> char {
+    let v = c as u32;
+    if (v < 128u32) { return to_ascii_lower(c); }
+    if (v >= 192u32 && v <= 222u32 && v != 215u32) { return scalar(v + 32u32); }
+    if (v == 376u32) { return scalar(255u32); }
+    if (v >= 913u32 && v <= 937u32) { return scalar(v + 32u32); }
+    if (v >= 1040u32 && v <= 1071u32) { return scalar(v + 32u32); }
+    if (v >= 256u32 && v <= 383u32 && (v % 2u32) == 0u32) { return scalar(v + 1u32); }
+    return c;
+}

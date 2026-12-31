@@ -13,8 +13,9 @@
 // This pass records *symbols*, not types: the checker (R5) resolves what each
 // symbol means. Keeping them separate is §19.1 stage 3 vs stage 4.
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/fmt.hr";
+import "../../library/alloc/diagfmt.hr";
 import "../../harmony/ast/node.hr";
 
 // Symbol kinds. Only the identity matters in this pass; the type table comes
@@ -36,7 +37,7 @@ struct Sym {
 export struct Resolver {
     syms: vec::Vec<Sym>;
     scopes: vec::Vec<usize>;   // start marks into `syms`
-    diags: vec::Vec<fmt::Diag>;
+    diags: vec::Vec<diagfmt::Diag>;
     path: &str;
 }
 
@@ -44,7 +45,7 @@ export fn make(path: &str) -> Resolver {
     return Resolver {
         .syms = vec::Vec<Sym>::make(),
         .scopes = vec::Vec<usize>::make(),
-        .diags = vec::Vec<fmt::Diag>::make(),
+        .diags = vec::Vec<diagfmt::Diag>::make(),
         .path = path,
     };
 }
@@ -56,7 +57,7 @@ fn diag(r: &mut Resolver, code: &str, title: &str, summary: &str, at: i32,
     let n = node::get(nodes, at);
     // The loader stamps resolved locations on every node, so the resolver no
     // longer reports a monotonic approximation of the byte offset.
-    r.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+    r.diags.push(diagfmt::make(code, diagfmt::Severity::Stop, title, summary,
                            r.path, n.line, n.col, ""));
 }
 

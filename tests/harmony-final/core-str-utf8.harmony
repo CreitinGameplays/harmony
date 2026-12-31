@@ -1,0 +1,150 @@
+// EXPECT: 42
+// library/core/str.hr — UTF-8 validation, chars, split, boundary checks.
+import "../../library/core/str.hr";
+
+fn valid_bytes(bytes: &[u8]) -> bool {
+    let mut s: &str = "";
+    unchecked("test constructs a &str over this byte buffer") {
+        s = str::from_parts(raw(&bytes[0]) as raw u8, bytes.len());
+    }
+    return str::valid_utf8(s);
+}
+
+fn utf8_validation() -> i32 {
+    if (!str::valid_utf8("")) { return 1; }
+    if (!str::valid_utf8("hello, world")) { return 2; }
+    if (!str::valid_utf8("héllo 中 😀")) { return 3; }
+    let bad: [u8; 2] = [0xC3u8, 0x28u8];
+    let mut bs: &str = "";
+    unchecked("test constructs a deliberately malformed &str") {
+        bs = str::from_parts(raw(&bad[0]) as raw u8, bad.len());
+    }
+    let mut bad_chars = str::chars(bs);
+    switch (bad_chars.next()) { case Has(c): { return 12; } case Empty: { } }
+
+    let lone_cont: [u8; 1] = [0x80u8];
+    if (valid_bytes(&lone_cont[..])) { return 4; }
+    let truncated: [u8; 1] = [0xC3u8];
+    if (valid_bytes(&truncated[..])) { return 5; }
+    let overlong: [u8; 2] = [0xC0u8, 0xAFu8];
+    if (valid_bytes(&overlong[..])) { return 6; }
+    let surrogate: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8];
+    if (valid_bytes(&surrogate[..])) { return 7; }
+    let too_high: [u8; 4] = [0xF4u8, 0x90u8, 0x80u8, 0x80u8];
+    if (valid_bytes(&too_high[..])) { return 8; }
+    let bad_cont: [u8; 2] = [0xC3u8, 0x28u8];
+    if (valid_bytes(&bad_cont[..])) { return 9; }
+    let valid4: [u8; 4] = [0xF0u8, 0x9Fu8, 0x98u8, 0x80u8];
+    if (!valid_bytes(&valid4[..])) { return 10; }
+    let nonchar: [u8; 3] = [0xEFu8, 0xBFu8, 0xBFu8];   // U+FFFF is scalar
+    if (!valid_bytes(&nonchar[..])) { return 11; }
+    return 42;
+}
+
+fn boundaries() -> i32 {
+    let s = "héllo";   // h(0) é(1,2) l(3) l(4) o(5)
+    if (str::len(s) != 6usize) { return 1; }
+    if (!str::is_char_boundary(s, 0usize)) { return 2; }
+    if (!str::is_char_boundary(s, 1usize)) { return 3; }
+    if (str::is_char_boundary(s, 2usize)) { return 4; }
+    if (!str::is_char_boundary(s, 3usize)) { return 5; }
+    if (!str::is_char_boundary(s, 6usize)) { return 6; }
+    if (str::is_char_boundary(s, 7usize)) { return 7; }
+    let b = str::slice(s, 1usize, 3usize);
+    if (b != "é") { return 8; }
+    let bytes = str::bytes(s);
+    if (bytes.len() != 6usize) { return 9; }
+    if (bytes[1] != 0xC3u8 || bytes[2] != 0xA9u8) { return 10; }
+    if (str::bytes("").len() != 0usize) { return 11; }
+    return 42;
+}
+
+fn decode_and_chars() -> i32 {
+    let s = "hé中";
+    let d0 = str::decode_at(s, 0usize);
+    if (!d0.valid || d0.code != 104u32 || d0.next != 1usize) { return 1; }
+    let d1 = str::decode_at(s, 1usize);
+    if (!d1.valid || d1.code != 233u32 || d1.next != 3usize) { return 2; }
+    let d2 = str::decode_at(s, 3usize);
+    if (!d2.valid || d2.code != 20013u32 || d2.next != 6usize) { return 3; }
+    let end = str::decode_at(s, 6usize);
+    if (end.valid) { return 4; }
+
+    let mut it = str::chars(s);
+    let mut count: i32 = 0;
+    let mut seen: i32 = 0;
+    let mut m = it.next();
+    while (true) {
+        switch (m) {
+            case Has(c): {
+                count += 1;
+                if (count == 1 && c != 'h') { return 5; }
+                if (count == 2 && c != 'é') { return 6; }
+                if (count == 3 && c != '中') { return 7; }
+                m = it.next();
+            }
+            case Empty: { break; }
+        }
+    }
+    if (count != 3) { return 8; }
+    let mut empty_it = str::chars("");
+    switch (empty_it.next()) { case Has(c): { return 9; } case Empty: { } }
+    return 42;
+}
+
+fn splits() -> i32 {
+    let mut it = str::split("a,b,,", ",");
+    switch (it.next()) { case Has(p): { if (p != "a") { return 1; } } case Empty: { return 2; } }
+    switch (it.next()) { case Has(p): { if (p != "b") { return 3; } } case Empty: { return 4; } }
+    switch (it.next()) { case Has(p): { if (p != "") { return 5; } } case Empty: { return 6; } }
+    switch (it.next()) { case Has(p): { if (p != "") { return 7; } } case Empty: { return 8; } }
+    switch (it.next()) { case Has(p): { return 9; } case Empty: { } }
+
+    let mut nosep = str::split("abc", ",");
+    switch (nosep.next()) { case Has(p): { if (p != "abc") { return 10; } } case Empty: { return 11; } }
+    switch (nosep.next()) { case Has(p): { return 12; } case Empty: { } }
+
+    let mut empty_piece = str::split("", ",");
+    switch (empty_piece.next()) { case Has(p): { if (p != "") { return 13; } } case Empty: { return 14; } }
+    switch (empty_piece.next()) { case Has(p): { return 15; } case Empty: { } }
+
+    let mut empty_sep = str::split("abc", "");
+    switch (empty_sep.next()) { case Has(p): { return 16; } case Empty: { } }
+
+    let mut overlap = str::split("aaa", "aa");
+    switch (overlap.next()) { case Has(p): { if (p != "") { return 17; } } case Empty: { return 18; } }
+    switch (overlap.next()) { case Has(p): { if (p != "a") { return 19; } } case Empty: { return 20; } }
+    switch (overlap.next()) { case Has(p): { return 21; } case Empty: { } }
+    return 42;
+}
+
+fn queries() -> i32 {
+    if (str::find_from("abc", "b", 4usize) != -1) { return 1; }
+    if (str::find_from("abc", "", 4usize) != -1) { return 2; }
+    if (str::find_from("abc", "", 3usize) != 3) { return 3; }
+    if (str::find_from("abc", "", 0usize) != 0) { return 4; }
+    if (str::find("abc", "abcd") != -1) { return 5; }
+    if (str::trim("  hi \t") != "hi") { return 6; }
+    if (str::trim_start("  hi ") != "hi ") { return 7; }
+    if (str::trim_end(" hi  ") != " hi") { return 8; }
+    if (str::trim("   ") != "") { return 9; }
+    if (str::trim("") != "") { return 10; }
+    if (str::contains("abc", "") != true) { return 11; }
+    if (str::starts_with("abc", "abcd")) { return 12; }
+    if (str::ends_with("abc", "abcd")) { return 13; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = utf8_validation();
+    if (a != 42) { return 100 + a; }
+    let b = boundaries();
+    if (b != 42) { return 200 + b; }
+    let c = decode_and_chars();
+    if (c != 42) { return 300 + c; }
+    let d = splits();
+    if (d != 42) { return 400 + d; }
+    let e = queries();
+    if (e != 42) { return 500 + e; }
+    return 42;
+}

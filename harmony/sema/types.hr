@@ -9,7 +9,8 @@
 // The tables are flat `Vec` structures (not `Vec<T>` of pointers), mirroring
 // harmony-base's `g_types[id].kind` / `g_members[mstart + i].ty` access shape.
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 
 // ---- fixed ids (common.c2) ------------------------------------------------
 
@@ -582,7 +583,7 @@ export fn member_name(t: &Types, id: i32, i: i32) -> &str {
 }
 
 export fn ref_name(pre: &str, inner: i32, t: &Types) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(pre);
     s.push(" ");
     s.push(tname(t, inner));

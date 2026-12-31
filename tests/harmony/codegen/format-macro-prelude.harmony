@@ -3,7 +3,7 @@
 // EXPECT-STDERR-B64: ZXJyIDIhCg==
 // Hosted programs expose all seven formatting macros without imports.
 struct Order {
-    log: str::String;
+    log: string::String;
     sinks: i32;
 }
 
@@ -16,24 +16,24 @@ fn arg(order: &mut Order, tag: &str) -> i32 {
     return 7;
 }
 
-fn make_sink(order: &mut Order) -> str::String {
+fn make_sink(order: &mut Order) -> string::String {
     order.sinks += 1;
     order.record("S");
-    return str::String::make();
+    return string::String::make();
 }
 
 fn main() -> i32 {
     let text = #format("{:04}|{:.2}|{?}|{:x}", 42, 3.5, "a\nb", 255);
     if (text.as_str() != "0042|3.50|\"a\\nb\"|ff") { return 1; }
 
-    let mut sink = str::String::make();
+    let mut sink = string::String::make();
     #write(&mut sink, "{}", 7);
     #writeln(&mut sink, "!");
     if (sink.as_str() != "7!\n") { return 2; }
 
     // Both arguments run left to right before the side-effecting sink, and
     // #writeln evaluates that sink expression exactly once.
-    let mut order = Order { .log = str::String::make(), .sinks = 0 };
+    let mut order = Order { .log = string::String::make(), .sinks = 0 };
     #writeln(make_sink(&mut order), "{}{}", arg(&mut order, "a"),
              arg(&mut order, "b"));
     if (order.log.as_str() != "abS") { return 3; }

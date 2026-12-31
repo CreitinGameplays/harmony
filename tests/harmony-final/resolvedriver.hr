@@ -1,14 +1,14 @@
 // A name-resolution driver for R4: builds a small module table from embedded
 // source literals, loads/merges it, resolves names, and prints every
 // diagnostic code. The Python harness supplies the module sources.
-import "../../library/core/vec.hr";
-import "../../library/core/mem.hr";
+import "../../library/alloc/vec.hr";
+import "../../harmony/driver/arena.hr";
 import "../../harmony/ast/node.hr";
 import "../../harmony/driver/loader.hr";
 import "../../harmony/sema/resolve.hr";
 
 fn run(mods: &vec::Vec<loader::Module>, root: &str) -> i32 {
-    let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
+    let mut arena: arena::Arena = arena::Arena { .cur = Raw::null() };
     let mut ns: node::Nodes = node::nodes_make();
     let l = loader::load(&mut ns, &mut arena, mods, root);
     let mut r = resolve::make(root);

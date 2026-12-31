@@ -1,8 +1,9 @@
 // M2: structural clone deep-copies an owning value.
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 fn main() -> i32 {
-    let mut a = str::String::make();
+    let mut a = string::String::make();
     a.push("hello");
     let b = a.clone();
     a.push("!");

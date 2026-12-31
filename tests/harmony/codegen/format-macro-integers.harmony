@@ -7,7 +7,7 @@ import "../../../library/std/io.hr";
 fn main() -> i32 {
     let min: i64 = -9223372036854775807i64 - 1i64;
     let max: u64 = 18446744073709551615u64;
-    let mut out = str::String::make();
+    let mut out = string::String::make();
     #fmt::write(&mut out, "{} {:x} {:X} {}", min, -175i32, max, 0u8);
     if (out.as_str() != "-9223372036854775808 -af FFFFFFFFFFFFFFFF 0") { return 1; }
     let text = #string::format("{:x} {}", 255u32, 42i32);

@@ -5,9 +5,10 @@
 // view, the cursor, the token stream, and the diagnostics accumulated so far.
 // It does *not* own the arena: cooked literals (strings with escapes) are
 // copied into a caller-provided arena, which lives for the whole compile.
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/fmt.hr";
-import "../../library/core/mem.hr";
+import "../../library/alloc/diagfmt.hr";
+import "../../harmony/driver/arena.hr";
 import "token.hr";
 
 export struct Ctx {
@@ -18,7 +19,7 @@ export struct Ctx {
     col: u32;           // 0-based, for the current position
     path: &str;         // source path (for diagnostics)
     toks: vec::Vec<token::Token>;
-    diags: vec::Vec<fmt::Diag>;
+    diags: vec::Vec<diagfmt::Diag>;
 }
 
 export fn make(src: &str, path: &str) -> Ctx {
@@ -30,7 +31,7 @@ export fn make(src: &str, path: &str) -> Ctx {
         .col = 0,
         .path = path,
         .toks = vec::Vec<token::Token>::make(),
-        .diags = vec::Vec<fmt::Diag>::make(),
+        .diags = vec::Vec<diagfmt::Diag>::make(),
     };
 }
 
@@ -86,7 +87,7 @@ export fn push(c: &mut Ctx, kind: token::TokKind, text: &str,
 // one bad byte does not hide the rest of the file; the driver decides whether
 // diagnostics stop the compile.
 export fn error(c: &mut Ctx, code: &str, title: &str, summary: &str) {
-    c.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+    c.diags.push(diagfmt::make(code, diagfmt::Severity::Stop, title, summary,
                            c.path, c.line, c.col, c.src));
 }
 

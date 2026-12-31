@@ -1,0 +1,49 @@
+// EXPECT: 42
+// library/core/mem.hr — allocation-free ownership and alignment helpers.
+import "../../library/core/mem.hr";
+
+fn swapping() -> i32 {
+    let mut a: i32 = 1;
+    let mut b: i32 = 2;
+    mem::swap<i32>(&mut a, &mut b);
+    if (a != 2 || b != 1) { return 1; }
+    let old = mem::replace<i32>(&mut a, 9);
+    if (old != 2 || a != 9) { return 2; }
+    // Struct values move through swap/replace too.
+    let mut p = Pair { .x = 10, .y = 20 };
+    let oldp = mem::replace<Pair>(&mut p, Pair { .x = 30, .y = 40 });
+    if (oldp.x != 10 || oldp.y != 20) { return 3; }
+    if (p.x != 30 || p.y != 40) { return 4; }
+    return 42;
+}
+
+copy struct Pair { x: i32; y: i32; }
+
+fn alignment() -> i32 {
+    if (mem::align8(0usize) != 0usize) { return 1; }
+    if (mem::align8(1usize) != 8usize) { return 2; }
+    if (mem::align8(8usize) != 8usize) { return 3; }
+    if (mem::align8(9usize) != 16usize) { return 4; }
+    if (mem::align_up(0usize, 16usize) != 0usize) { return 5; }
+    if (mem::align_up(1usize, 16usize) != 16usize) { return 6; }
+    if (mem::align_up(16usize, 16usize) != 16usize) { return 7; }
+    if (mem::align_up(17usize, 16usize) != 32usize) { return 8; }
+    if (mem::align_up(7usize, 0usize) != 7usize) { return 9; }
+    if (mem::align_up(7usize, 1usize) != 7usize) { return 10; }
+    if (!mem::is_aligned(32usize, 8usize)) { return 11; }
+    if (mem::is_aligned(33usize, 8usize)) { return 12; }
+    if (mem::is_aligned(1usize, 0usize)) { return 13; }
+    if (!mem::is_aligned(0usize, 0usize)) { return 14; }
+    if (mem::size_of<i32>() != 4usize) { return 15; }
+    if (mem::size_of<u8>() != 1usize) { return 16; }
+    if (mem::size_of<u64>() != 8usize) { return 17; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = swapping();
+    if (a != 42) { return 100 + a; }
+    let b = alignment();
+    if (b != 42) { return 200 + b; }
+    return 42;
+}

@@ -14,6 +14,13 @@ formatting — remain active.
 | **Freestanding + heap** | `--freestanding --with-alloc` | core + allocation | `rt_freestanding.c` only | kernels/embedded with a custom allocator |
 | **No-core** | `--no-core` | none | none | boot stubs and writing core itself |
 
+`library/core` is the allocation-free, OS-free foundation and can be used in
+freestanding builds: `prelude`, `mem`, `raw`, `num`, `cmp`, `char`, `str`,
+`slice`, `range`, `fmt`, `fmt_debug`, `macros`, and `trap`. Owned `String` and
+`Vec` live under `library/alloc`; imported diagnostics rendering lives in
+`library/alloc/diagfmt`. No imports of `alloc` or `std` are needed for the
+core surface itself.
+
 Hosted OS access is routed through the portable `lc_os_*` runtime adapter so
 common library code never hardcodes a platform: the Linux x86-64 syscall,
 signal, thread, and entry-point implementation lives in

@@ -1,10 +1,11 @@
 // WANT: FMT-01
 import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 struct Opaque {}
 
 fn main() {
-    let mut sink = str::String::make();
+    let mut sink = string::String::make();
     #fmt::write(&mut sink, "{}", Opaque {});
 }

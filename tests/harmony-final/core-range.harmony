@@ -1,0 +1,72 @@
+// EXPECT: 42
+// library/core/range.hr — explicit Range / RangeInclusive iterator structs.
+import "../../library/core/range.hr";
+
+fn half_open() -> i32 {
+    let r = range::half_open<i32>(0, 5);
+    if (r.is_empty()) { return 1; }
+    let mut r2 = r;
+    let mut sum: i32 = 0;
+    let mut count: i32 = 0;
+    for (i : r2) { sum += i; count += 1; }
+    if (sum != 10 || count != 5) { return 2; }
+
+    let mut empty = range::half_open<i32>(5, 5);
+    if (!empty.is_empty()) { return 3; }
+    switch (empty.next()) { case Has(v): { return 4; } case Empty: { } }
+
+    let mut descending = range::half_open<i32>(5, 3);
+    if (!descending.is_empty()) { return 5; }
+    switch (descending.next()) { case Has(v): { return 6; } case Empty: { } }
+
+    let mut neg = range::Range<i32>::make(-2, 2);
+    let mut total: i32 = 0;
+    for (x : neg) { total += x; }
+    if (total != -2) { return 7; }   // -2 + -1 + 0 + 1
+    return 42;
+}
+
+fn inclusive() -> i32 {
+    let r = range::inclusive<i32>(1, 5);
+    if (r.is_empty()) { return 1; }
+    let mut r2 = r;
+    let mut sum: i32 = 0;
+    let mut count: i32 = 0;
+    for (i : r2) { sum += i; count += 1; }
+    if (sum != 15 || count != 5) { return 2; }
+
+    let mut single = range::inclusive<i32>(3, 3);
+    if (single.is_empty()) { return 3; }
+    let mut got: i32 = 0;
+    for (x : single) { if (got != 0) { return 4; } got = x; }
+    if (got != 3) { return 5; }
+
+    let mut empty = range::inclusive<i32>(5, 3);
+    if (!empty.is_empty()) { return 6; }
+    switch (empty.next()) { case Has(v): { return 7; } case Empty: { } }
+
+    // Maximum element must not overflow on the final increment.
+    let mut max_edge = range::inclusive<i8>(125i8, 127i8);
+    let mut total: i32 = 0;
+    for (x : max_edge) { total += x as i32; }
+    if (total != 378) { return 8; }   // 125 + 126 + 127
+
+    // Descending inclusive is empty; minimum element is yielded once.
+    let mut min_edge = range::inclusive<i8>(num_min(), num_min());
+    let mut seen: i32 = 0;
+    for (x : min_edge) { seen += 1; }
+    if (seen != 1) { return 9; }
+    return 42;
+}
+
+fn num_min() -> i8 {
+    return -127i8 - 1i8;
+}
+
+fn main() -> i32 {
+    let a = half_open();
+    if (a != 42) { return 100 + a; }
+    let b = inclusive();
+    if (b != 42) { return 200 + b; }
+    return 42;
+}

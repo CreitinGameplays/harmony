@@ -1,0 +1,95 @@
+// library/core/raw.hr — safe-ish wrappers over raw-pointer intrinsics.
+//
+// The compiler owns the three pointer intrinsics (`plus`/`minus`, `read`,
+// `write`) and the volatile variants; this module is the auditable library
+// surface over them. Every wrapper that performs a pointer operation states
+// its contract in one short `unchecked` block. No allocation, no OS.
+
+// A null pointer of element type `T` (the `Raw::null<T>()` intrinsic).
+export fn null<T>() -> raw mut T {
+    return Raw::null<T>();
+}
+
+export fn is_null<T>(p: raw mut T) -> bool {
+    return p.is_null();
+}
+
+export fn is_null_const<T>(p: raw T) -> bool {
+    return p.is_null();
+}
+
+// Reads the value at `p`.
+export fn read<T>(p: raw mut T) -> T {
+    unchecked("the caller guarantees p points at a live, initialized T") {
+        return p.read();
+    }
+    return unreachable();
+}
+
+export fn read_const<T>(p: raw T) -> T {
+    unchecked("the caller guarantees p points at a live, initialized T") {
+        return p.read();
+    }
+    return unreachable();
+}
+
+// Writes `value` to `p` (a move-in write; the old value is not dropped).
+export fn write<T>(p: raw mut T, value: T) {
+    unchecked("the caller guarantees p points at a live, writable T") {
+        p.write(value);
+    }
+}
+
+// Pointer arithmetic in elements of T.
+export fn plus<T>(p: raw mut T, count: usize) -> raw mut T {
+    unchecked("the caller guarantees p + count stays inside one allocation") {
+        return p.plus(count);
+    }
+    return p;
+}
+
+export fn minus<T>(p: raw mut T, count: usize) -> raw mut T {
+    unchecked("the caller guarantees p - count stays inside one allocation") {
+        return p.minus(count);
+    }
+    return p;
+}
+
+// Volatile load/store: the compiler emits LLVM `load volatile`/`store volatile`
+// so MMIO reads and writes are not folded or reordered away.
+export fn read_volatile<T>(p: raw mut T) -> T {
+    unchecked("the caller guarantees p addresses a readable volatile T") {
+        return p.read_volatile();
+    }
+    return unreachable();
+}
+
+export fn write_volatile<T>(p: raw mut T, value: T) {
+    unchecked("the caller guarantees p addresses a writable volatile T") {
+        p.write_volatile(value);
+    }
+}
+
+// Address <-> pointer conversions. These are explicit, `unchecked` operations
+// (not an implicit conversion).
+export fn from_addr<T>(addr: usize) -> raw mut T {
+    unchecked("the caller guarantees addr is a valid T address or null") {
+        return addr as raw mut T;
+    }
+    return Raw::null<T>();
+}
+
+export fn to_addr<T>(p: raw mut T) -> usize {
+    unchecked("a pointer is a machine address") {
+        return p as usize;
+    }
+    return 0usize;
+}
+
+// Same-size bit reinterpretation (the `reinterpret<A, B>` intrinsic).
+export fn reinterpret_bits<A, B>(value: A) -> B {
+    unchecked("the caller guarantees A and B have the same size") {
+        return reinterpret<A, B>(value);
+    }
+    return unreachable();
+}

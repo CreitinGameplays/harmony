@@ -1,28 +1,28 @@
 // EXPECT: 42
 // library/core/fmt.hr — diagnostics as data, rendered exactly like
 // harmony-base (§16.7, §19.8.7).
-import "../../library/core/fmt.hr";
+import "../../library/alloc/diagfmt.hr";
 
 fn render_line() -> i32 {
-    let d = fmt::diag("TYPE-01", fmt::Severity::Stop, "type mismatch",
+    let d = diagfmt::diag("TYPE-01", diagfmt::Severity::Stop, "type mismatch",
                       "Expected `i32`, found `&str`.", "main.harmony", 12, 34);
-    let s = fmt::render_line(&d);
+    let s = diagfmt::render_line(&d);
     if (s.as_str() != "main.harmony:12:34: stop[TYPE-01]: type mismatch") { return 1; }
-    let w = fmt::diag("MUT-02", fmt::Severity::Warn, "prefer a const",
+    let w = diagfmt::diag("MUT-02", diagfmt::Severity::Warn, "prefer a const",
                       "This binding never changes.", "lib/x.harmony", 1, 0);
-    let sw = fmt::render_line(&w);
+    let sw = diagfmt::render_line(&w);
     if (sw.as_str() != "lib/x.harmony:1:0: warn[MUT-02]: prefer a const") { return 2; }
-    let h = fmt::diag("SHADOW-01", fmt::Severity::Hint, "shadows a name",
+    let h = diagfmt::diag("SHADOW-01", diagfmt::Severity::Hint, "shadows a name",
                       "An outer name has the same spelling.", "a.hr", 9, 7);
-    let sh = fmt::render_line(&h);
+    let sh = diagfmt::render_line(&h);
     if (sh.as_str() != "a.hr:9:7: hint[SHADOW-01]: shadows a name") { return 3; }
     return 42;
 }
 
 fn render_json() -> i32 {
-    let d = fmt::diag("LEX-01", fmt::Severity::Stop, "bad escape",
+    let d = diagfmt::diag("LEX-01", diagfmt::Severity::Stop, "bad escape",
                       "Unknown escape.", "x.harmony", 3, 11);
-    let s = fmt::render_json(&d);
+    let s = diagfmt::render_json(&d);
     let want = "{\"severity\": \"stop\", \"code\": \"LEX-01\", \"title\": \"bad escape\", \"summary\": \"Unknown escape.\", \"primary\": {\"file\": \"x.harmony\", \"line\": 3, \"col\": 11}, \"story\": [], \"fixes\": [{\"label\": \"write a valid literal\", \"edits\": [ {\"file\": \"x.harmony\", \"line\": 3, \"col\": 11, \"len\": 0, \"with\": \"check the code at the reported location\"} ]}], \"learn\": \"harmony explain LEX-01\"}";
     if (s.as_str() != want) {
         #println("got: {}", s.as_str());
@@ -32,15 +32,15 @@ fn render_json() -> i32 {
 }
 
 fn escaping() -> i32 {
-    let e = fmt::json_escape("a\"b\\c\nd\te\rf");
+    let e = diagfmt::json_escape("a\"b\\c\nd\te\rf");
     if (e.as_str() != "\"a\\\"b\\\\c\\nd\\te\\rf\"") {
         #println("got: {}", e.as_str());
         return 1;
     }
     // UTF-8 and ordinary bytes pass through unchanged.
-    let u = fmt::json_escape("héllo");
+    let u = diagfmt::json_escape("héllo");
     if (u.as_str() != "\"héllo\"") { return 2; }
-    let empty = fmt::json_escape("");
+    let empty = diagfmt::json_escape("");
     if (empty.as_str() != "\"\"") { return 3; }
     return 42;
 }
@@ -54,11 +54,11 @@ fn glyphs(ascii: bool) -> i32 {
         site = "\u{25b8}";
         here = "\u{25c2} here";
     }
-    if (fmt::step_glyph(3, ascii) != step) { return 1; }
-    if (fmt::site_glyph(ascii) != site) { return 2; }
-    if (fmt::here_glyph(ascii) != here) { return 3; }
-    if (fmt::severity_word(fmt::Severity::Stop) != "STOP") { return 4; }
-    if (fmt::severity_word_lower(fmt::Severity::Warn) != "warn") { return 5; }
+    if (diagfmt::step_glyph(3, ascii) != step) { return 1; }
+    if (diagfmt::site_glyph(ascii) != site) { return 2; }
+    if (diagfmt::here_glyph(ascii) != here) { return 3; }
+    if (diagfmt::severity_word(diagfmt::Severity::Stop) != "STOP") { return 4; }
+    if (diagfmt::severity_word_lower(diagfmt::Severity::Warn) != "warn") { return 5; }
     return 42;
 }
 

@@ -1,12 +1,13 @@
 // EXPECT-TRAP: T-USER
 import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 fn failing_value() -> char { trap("argument failed"); }
 
-fn make_sink() -> str::String {
+fn make_sink() -> string::String {
     #print("sink evaluated");
-    return str::String::make();
+    return string::String::make();
 }
 
 fn main() {

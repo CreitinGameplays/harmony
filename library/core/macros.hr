@@ -1,0 +1,77 @@
+// library/core/macros.hr — small core helper macros over the macro system.
+//
+// These are ordinary scoped AST macros: expression arguments are evaluated
+// once (left-to-right), `code` arguments stay lazy, and variadic `code...`
+// packs unroll at compile time. No allocation, no OS, no compiler magic.
+
+// `Maybe<T>` value or the fallback expression when it is `Empty`.
+export macro or_else(value: expr, fallback: code) -> expr {
+    let v = value;
+    switch (v) {
+        case Has(inner): { return inner; }
+        case Empty: { return fallback; }
+    }
+    return fallback;
+}
+
+// `Outcome<T, E>` value or the fallback expression when it is `Bad`.
+export macro or_else_outcome(value: expr, fallback: code) -> expr {
+    let v = value;
+    switch (v) {
+        case Good(inner): { return inner; }
+        case Bad(err): { return fallback; }
+    }
+    return fallback;
+}
+
+// True only when every condition is true; conditions are lazy and
+// short-circuit (later conditions are not evaluated after a false one).
+export macro all_true(conds: code...) -> expr {
+    for (c : conds) {
+        if (!(c)) { return false; }
+    }
+    return true;
+}
+
+// True when any condition is true; conditions are lazy and short-circuit.
+export macro any_true(conds: code...) -> expr {
+    for (c : conds) {
+        if (c) { return true; }
+    }
+    return false;
+}
+
+// Statement macro: trap when the condition is false.
+export macro debug_assert(cond: code) {
+    if (!(cond)) { trap("debug assertion failed"); }
+}
+
+// Statement macro with a caller-supplied message.
+export macro debug_assert_msg(cond: code, message: code) {
+    if (!(cond)) { trap(message); }
+}
+
+// Minimum/maximum of two expressions evaluated once.
+export macro min(a: expr, b: expr) -> expr {
+    let av = a;
+    let bv = b;
+    if (av < bv) { return av; }
+    return bv;
+}
+
+export macro max(a: expr, b: expr) -> expr {
+    let av = a;
+    let bv = b;
+    if (av > bv) { return av; }
+    return bv;
+}
+
+// Clamp a value into `[lo, hi]`; all three expressions evaluate once.
+export macro clamp(x: expr, lo: expr, hi: expr) -> expr {
+    let xv = x;
+    let lv = lo;
+    let hv = hi;
+    if (xv < lv) { return lv; }
+    if (xv > hv) { return hv; }
+    return xv;
+}

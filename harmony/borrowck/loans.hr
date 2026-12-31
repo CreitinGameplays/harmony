@@ -5,7 +5,9 @@
 // borrows (an argument or auto-borrow consumed by one call) end at that call.
 // Accesses to overlapping places are then checked against live loans.
 import "../../library/core/fmt.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/diagfmt.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../harmony/ast/node.hr";
 import "../../harmony/sema/check.hr";
 import "../../harmony/sema/types.hr";
@@ -61,7 +63,7 @@ export struct Loans {
     // Liveness is one flat i32 row per (block, instruction): row 0 is the
     // block's live-in set, row pos+1 is live-before instruction pos. A flat
     // table avoids Vec<Vec<i32>>, whose nested type arguments are unreliable
-    // in the rewrite's monomorphizer (see library/core/vec.hr).
+    // in the rewrite's monomorphizer (see library/alloc/vec.hr).
     live: vec::Vec<i32>;
     block_lens: vec::Vec<usize>;  // instruction count per CFG block
     nrefs: usize;
@@ -199,7 +201,7 @@ fn story(c: &mut check::Checker, idx: i32, prior: i32, role: i32,
          label: &str, at: i32) {
     if (idx < 0) { return; }
     check::attach_step(c, idx, role, prior, label, 0);
-    check::attach_step(c, idx, fmt::ROLE_USED, at, "conflicting access", 1);
+    check::attach_step(c, idx, diagfmt::ROLE_USED, at, "conflicting access", 1);
 }
 
 fn place_name(c: &check::Checker, p: &Path) -> &str {
@@ -230,29 +232,29 @@ fn check_access(b: &mut Loans, c: &mut check::Checker, p: &Path, access: i32,
         let loan_node = l.node;
         if (l.kind == K_EXCL) {
             if (access == A_READ || access == A_SHARED) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("`"); s.push(name);
                 s.push("` is exclusively borrowed here");
                 let idx = report(b, c, "LOAN-03", "read while exclusively borrowed",
                                  s.as_str(), at);
-                story(c, idx, loan_node, fmt::ROLE_BORROWED,
+                story(c, idx, loan_node, diagfmt::ROLE_BORROWED,
                       "exclusive loan opened here", at);
             } else {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("`"); s.push(name);
                 s.push("` is already exclusively borrowed");
                 let idx = report(b, c, "LOAN-02", "second exclusive borrow",
                                  s.as_str(), at);
-                story(c, idx, loan_node, fmt::ROLE_BORROWED,
+                story(c, idx, loan_node, diagfmt::ROLE_BORROWED,
                       "first exclusive loan opened here", at);
             }
         } else if (access != A_READ && access != A_SHARED) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`"); s.push(name);
             s.push("` is still shared-borrowed here");
             let idx = report(b, c, "LOAN-01", "write while shared-borrowed",
                              s.as_str(), at);
-            story(c, idx, loan_node, fmt::ROLE_BORROWED,
+            story(c, idx, loan_node, diagfmt::ROLE_BORROWED,
                   "shared loan opened here", at);
         }
         i += 1;
@@ -272,12 +274,12 @@ fn make_loan(b: &mut Loans, c: &mut check::Checker, p: &Path, kind: i32,
     if (kind == K_SHARED) { access = A_SHARED; }
     check_access(b, c, p, access, at, blk, pos);
     if (kind == K_EXCL && !check::decl_mutbl(&*c, p.root)) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("`"); s.push(place_name(&*c, p));
         s.push("` is not declared `mut`");
         let idx = report(b, c, "MUT-03", "exclusive borrow of an immutable binding",
                          s.as_str(), at);
-        story(c, idx, p.root, fmt::ROLE_DECLARED,
+        story(c, idx, p.root, diagfmt::ROLE_DECLARED,
               "this binding was declared without `mut`", at);
     }
     let mut path = new_path(p.root);

@@ -6,7 +6,9 @@
 // timeline events (born/moved/used) and stamps moved path nodes so codegen can
 // clear their drop flags.
 import "../../library/core/fmt.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/diagfmt.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../harmony/ast/node.hr";
 import "../../harmony/sema/check.hr";
 import "../../harmony/sema/types.hr";
@@ -106,7 +108,7 @@ fn report(b: &mut Borrow, c: &mut check::Checker, code: &str, title: &str,
         i += 1;
     }
     b.reported.push(h);
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push(summary);
     return check::diag_ownership(c, code, title, s.as_str(), at);
 }
@@ -120,22 +122,22 @@ fn story(b: &Borrow, c: &mut check::Checker, idx: i32, decl: i32, at: i32) {
     while (i < b.events.len()) {
         let ev = b.events.get(i);
         if (ev.decl != decl || ev.node < 0) { i += 1; continue; }
-        let mut role: i32 = fmt::ROLE_USED;
+        let mut role: i32 = diagfmt::ROLE_USED;
         let mut label: &str = "used here";
         if (ev.role == EV_BORN) {
-            role = fmt::ROLE_BORN;
+            role = diagfmt::ROLE_BORN;
             label = "born: this name owns the value";
         } else if (ev.role == EV_MOVED) {
-            role = fmt::ROLE_MOVED;
+            role = diagfmt::ROLE_MOVED;
             label = "moved: ownership was handed over";
         } else if (ev.role == EV_REINIT) {
-            role = fmt::ROLE_DECLARED;
+            role = diagfmt::ROLE_DECLARED;
             label = "re-initialized with a fresh value";
         }
         check::attach_step(c, idx, role, ev.node, label, 0);
         i += 1;
     }
-    check::attach_step(c, idx, fmt::ROLE_USED, at, "used again", 1);
+    check::attach_step(c, idx, diagfmt::ROLE_USED, at, "used again", 1);
 }
 
 // Is this expression a place rooted at a local variable?
@@ -187,7 +189,7 @@ fn use_place(b: &mut Borrow, c: &mut check::Checker, h: i32, mov: bool,
         if (p.state != ST_LIVE && p.reported == 0) {
             let code: &str = "MOVE-01";
             let title: &str = "use of moved value";
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`"); s.push(p.name); s.push("` was already moved");
             let idx = report(b, c, code, title, s.as_str(), h);
             story(&*b, c, idx, root, h);
@@ -199,7 +201,7 @@ fn use_place(b: &mut Borrow, c: &mut check::Checker, h: i32, mov: bool,
             check::fold_diag(c, p.reported - 1, h);
         }
         if (depth > p.loop_depth && p.reported == 0 && b.terminating == 0) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`"); s.push(p.name);
             s.push("` is moved on every loop iteration");
             let idx = report(b, c, "MOVE-02", "moved inside a loop", s.as_str(), h);
@@ -221,7 +223,7 @@ fn use_place(b: &mut Borrow, c: &mut check::Checker, h: i32, mov: bool,
         if (p.reported > 0) {
             check::fold_diag(c, p.reported - 1, h);
         } else {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`"); s.push(p.name); s.push("` is no longer available");
             let idx = report(b, c, "MOVE-01", "use of moved value", s.as_str(), h);
             story(&*b, c, idx, root, h);

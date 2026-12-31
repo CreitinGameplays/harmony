@@ -13,7 +13,7 @@ fn main() -> i32 {
 
     // #format returns an owned String; #write/#writeln target any mutable sink.
     let summary = #format("{} items at {:.2} each", 3, 4.5);
-    let mut line = str::String::make();
+    let mut line = string::String::make();
     #write(&mut line, "built: ");
     #writeln(&mut line, "{}", summary.as_str());
     #print("{}", line.as_str());

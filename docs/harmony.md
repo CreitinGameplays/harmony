@@ -325,26 +325,21 @@ v.push(1.5);               // now Vec<f64>
 
 There are **no implicit conversions**, not even `i8` to `i32`.
 
-`x as T` exists for **lossless** conversions only:
+`x as T` is an explicit numeric cast. Between integer types it truncates or
+sign/zero-extends according to the source signedness (so narrowing wraps in
+two's complement); integer↔float uses the usual saturating/rounding casts;
+`char` converts to `u32` and `u8` to `char`; raw pointers can be cast to/from
+an integer inside `unchecked`.
 
-| From | `as` allowed to |
-|---|---|
-| any integer | any strictly wider integer of compatible signedness (`u8`→`i32` ok, `i32`→`u64` not ok) |
-| `i8` `i16` `i32` `u8` `u16` `u32` | `f64` |
-| `i8` `i16` `u8` `u16` | `f32` |
-| `f32` | `f64` |
-| `char` | `u32` |
-| `u8` | `char` |
-
-Everything else is explicit and says what it does:
+Checked or clamping conversions are library helpers in `library/core/num.hr`:
 
 ```c
+import "library/core/num.hr";
 let big: i64 = 300;
-let a: Maybe<u8> = big.narrow<u8>();   // Empty: 300 doesn't fit
-let b: u8        = big.wrap<u8>();     // 44: keeps the low bits
-let c: u8        = big.sat<u8>();      // 255: clamps
-let d: f64       = big.approx<f64>();  // nearest representable float
-let e: Maybe<i32> = 3.9.narrow<i32>(); // Has(3); Empty for NaN or out of range
+let a: Maybe<u8> = num::narrow<i64, u8>(big);  // Empty: 300 doesn't fit
+let b: u8        = num::wrap<i64, u8>(big);    // 44: keeps the low bits
+let c: u8        = num::sat<i64, u8>(big);     // 255: clamps
+let d: f64       = num::approx<i64, f64>(big); // nearest representable float
 let f: Maybe<char> = char::from_code(0x1F980);
 ```
 
@@ -679,7 +674,7 @@ Notice that **bitwise operators bind tighter than comparisons**, which fixes C's
 | `<< >>` | Trap if the shift amount is negative or ≥ the bit width. `>>` is arithmetic for signed types, logical for unsigned. |
 | Unary `-` | Traps on `MIN`. |
 | Mixed types | `i32 + i64` is a type error. Convert explicitly first. |
-| Explicit alternatives | `a.try_add(b)` → `Maybe<T>`, `a.wrap_add(b)` wraps, `a.sat_add(b)` clamps. Same families for `sub`, `mul`, `neg`, `shl`. |
+| Explicit alternatives | Import `core/num.hr`: `a.try_add(b)` → `Maybe<T>`, `a.wrap_add(b)` wraps, `a.sat_add(b)` clamps; same families for `sub`, `mul`, `neg`. Shifts (`<< >>`) always check the amount. |
 | Floats | IEEE 754. No traps. NaN compares false to everything, including itself. |
 
 ### 7.4 Equality and ordering
@@ -1556,7 +1551,8 @@ on floats is `FMT-01`.
 | `s.push(c: char)`, `s.push_str(t: &str)` | Append (needs `&mut`). |
 | `s.as_str() -> &str` | Borrow as `str`. |
 | `s.as_bytes() -> &[u8]` | Borrow the bytes. |
-| `s.chars()`, `s.bytes()` | Iterators. |
+| `library/core/str.hr` for `&str` views, UTF-8 validation/decoding, `chars()`, `bytes()`, `split`, and boundary checks; `library/alloc/string.hr` for owned `String` | Views allocate nothing; owned text lives in `alloc` |
+| `library/core/str.hr` and `library/core/char.hr` ('é', '中', '😀') | UTF-8 decode/validate and scalar classification helpers |
 | `s.find(t: &str) -> Maybe<usize>` | First match. |
 | `s.starts_with(t)`, `s.ends_with(t)`, `s.contains(t)` | Tests. |
 | `&s[lo..hi]` | Slice (traps off a char boundary). |
@@ -1589,16 +1585,27 @@ on floats is `FMT-01`.
 | `o.ok() -> Maybe<T>`, `o.err() -> Maybe<E>` | Convert. |
 | `o.or_trap(msg) -> T` | Value or `T-EXPECT`. |
 
+*Current implementation note:* `Maybe`/`Outcome` pattern matching and `else`
+clauses are implemented, and `#or_else`/`#or_else_outcome` in
+`core/macros.hr` cover the common fallback case. The convenience methods in
+the table above remain planned library/lang-item work; use `switch` or `else`
+today.
+
 ### 15.5 Numbers
 
-| Method | Meaning |
+Import `library/core/num.hr` for the arithmetic helpers and limits. (Integer
+`a.min(b)`/`a.max(b)` are compiler builtins; `abs`/`pow` remain planned.)
+
+| Item | Meaning |
 |---|---|
-| `a.try_add(b)`, `try_sub`, `try_mul` → `Maybe<T>` | Checked. |
-| `a.wrap_add(b)`, `wrap_sub`, `wrap_mul` | Wrapping. |
-| `a.sat_add(b)`, `sat_sub`, `sat_mul` | Saturating. |
-| `x.narrow<U>() -> Maybe<U>`, `x.wrap<U>() -> U`, `x.sat<U>() -> U`, `x.approx<F>() -> F` | Lossy conversions (§5.10). |
-| `a.min(b)`, `a.max(b)`, `a.abs()`, `a.pow(n)` | Basics (`abs` and `pow` trap on overflow). |
-| `i32::MIN`, `i32::MAX`, `u8::MAX`, ... | Limits. |
+| `a.try_add(b)`, `try_sub`, `try_mul`, `try_neg` → `Maybe<T>` | Checked (methods on every integer type). |
+| `a.wrap_add(b)`, `wrap_sub`, `wrap_mul`, `wrap_neg` | Wrapping (two's-complement low bits). |
+| `a.sat_add(b)`, `sat_sub`, `sat_mul`, `sat_neg` | Saturating to the type's min/max. |
+| `num::narrow<From, To>(x) -> Maybe<To>` | Conversion when representable; `Empty` otherwise. |
+| `num::wrap<From, To>(x) -> To` | Truncating conversion. |
+| `num::sat<From, To>(x) -> To` | Clamping conversion. |
+| `num::approx<From, To>(x) -> To` | Numeric/float cast helper. |
+| `num::I8_MIN`…`num::I64_MAX`, `num::U8_MAX`…`num::U64_MAX`, `num::ISIZE_MIN/MAX`, `num::USIZE_MAX` | Limits as module constants. |
 
 ### 15.6 I/O and process (importable)
 
@@ -2986,8 +2993,8 @@ any — the compiler must keep.
 | Item | Library part | Compiler intrinsics underneath |
 |---|---|---|
 | Integer methods: `try_*`, `wrap_*`, `sat_*`, `pow`, `abs`, `MIN`, `MAX` | All of them | Overflow-detecting add, sub and mul |
-| Conversions: `narrow`, `wrap`, `sat`, `approx` | All of them | Range and representability queries |
-| `char` | Classification, case mapping, `from_code`, Unicode tables | None |
+| Conversions: `narrow`, `wrap`, `sat`, `approx` | Concrete methods for checked/wrapping/saturating arithmetic and generic `num::` conversion helpers | Overflow-detecting `+ - *`, bitwise/shift operators, and value casts |
+| `char` | Classification, case mapping, `from_code`, Unicode tables (`core/char.hr`) | None |
 | `str` | `find`, `contains`, `starts_with`, `chars`, `bytes`, split helpers, the char-boundary trap on slicing | The type `str` itself, because literals need it |
 | Slices and `Vec` | `get`, `last`, `contains`, `get_unchecked` | Slice length and bounds-checked `a[i]` |
 | `raw` pointers | `plus`, `minus`, `read`, `write`, `is_null`, `Raw::null` | Three intrinsics: pointer offset, move-out read, move-in write |

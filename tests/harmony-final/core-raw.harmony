@@ -1,0 +1,48 @@
+// EXPECT: 42
+// library/core/raw.hr — raw-pointer and volatile wrappers.
+import "../../library/core/raw.hr";
+
+fn pointers() -> i32 {
+    let mut x: i32 = 7;
+    let p: raw mut i32 = raw(&mut x);
+    if (raw::is_null<i32>(p)) { return 1; }
+    if (raw::read<i32>(p) != 7) { return 2; }
+    raw::write<i32>(p, 9);
+    if (x != 9) { return 3; }
+
+    let n: raw mut i32 = raw::null<i32>();
+    if (!raw::is_null<i32>(n)) { return 4; }
+    let nc: raw i32 = n as raw i32;
+    if (!raw::is_null_const<i32>(nc)) { return 5; }
+
+    let mut arr: [i32; 3] = [10, 20, 30];
+    let base: raw mut i32 = raw(&mut arr[0]);
+    let second: raw mut i32 = raw::plus<i32>(base, 1usize);
+    if (raw::read<i32>(second) != 20) { return 6; }
+    let again: raw mut i32 = raw::minus<i32>(second, 1usize);
+    if (raw::read<i32>(again) != 10) { return 7; }
+
+    let addr: usize = raw::to_addr<i32>(second);
+    if (addr == 0usize) { return 8; }
+    let back: raw mut i32 = raw::from_addr<i32>(addr);
+    if (raw::read<i32>(back) != 20) { return 9; }
+    return 42;
+}
+
+fn volatile_and_bits() -> i32 {
+    let mut slot: u16 = 0x1234u16;
+    let p: raw mut u16 = raw(&mut slot);
+    raw::write_volatile<u16>(p, 0xBEEFu16);
+    if (raw::read_volatile<u16>(p) != 0xBEEFu16) { return 1; }
+    let bits: u32 = raw::reinterpret_bits<i32, u32>(-1);
+    if (bits != 4294967295u32) { return 2; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let r = pointers();
+    if (r != 42) { return 100 + r; }
+    let r2 = volatile_and_bits();
+    if (r2 != 42) { return 200 + r2; }
+    return 42;
+}

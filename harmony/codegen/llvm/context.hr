@@ -9,7 +9,8 @@
 // local-variable environment, and the string pool. The lowering itself lives
 // in `lower.hr`; the module driver lives in `emit.hr`.
 import "../../../library/core/str.hr";
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/string.hr";
+import "../../../library/alloc/vec.hr";
 import "../../ast/node.hr";
 import "../../sema/types.hr";
 import "../../sema/check.hr";
@@ -44,8 +45,8 @@ copy struct MacroTarget {
 
 export struct Emitter {
     c: &mut check::Checker;
-    out: str::String;
-    entry: str::String;   // M2 drop-flag allocas, hoisted into the entry block
+    out: string::String;
+    entry: string::String;   // M2 drop-flag allocas, hoisted into the entry block
     ssa: i32;
     df: i32;              // drop-flag names use their own namespace
     label: i32;
@@ -57,14 +58,14 @@ export struct Emitter {
     scopes: vec::Vec<usize>;
     loops: vec::Vec<LoopTarget>;
     macros: vec::Vec<MacroTarget>;
-    strings: vec::Vec<str::String>;
+    strings: vec::Vec<string::String>;
 }
 
 export fn make(c: &mut check::Checker) -> Emitter {
     return Emitter {
         .c = c,
-        .out = str::String::make(),
-        .entry = str::String::make(),
+        .out = string::String::make(),
+        .entry = string::String::make(),
         .ssa = 0,
         .df = 0,
         .label = 0,
@@ -76,7 +77,7 @@ export fn make(c: &mut check::Checker) -> Emitter {
         .scopes = vec::Vec<usize>::make(),
         .loops = vec::Vec<LoopTarget>::make(),
         .macros = vec::Vec<MacroTarget>::make(),
-        .strings = vec::Vec<str::String>::make(),
+        .strings = vec::Vec<string::String>::make(),
     };
 }
 
@@ -89,7 +90,7 @@ export fn nl(e: &mut Emitter) { e.out.push("\n"); }
 
 // A fresh SSA register name (`%1`, `%2`, ...).
 export fn new_reg(e: &mut Emitter) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     e.ssa += 1;
     s.push("%");
     s.push_i64(e.ssa as i64);
@@ -100,7 +101,7 @@ export fn new_reg(e: &mut Emitter) -> &str {
 // lowered, so they must not share the body's `%N` counter: a flag called `%1`
 // would collide with an instruction already emitted earlier in the entry.
 export fn new_flag(e: &mut Emitter) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     e.df += 1;
     s.push("%df");
     s.push_i64(e.df as i64);
@@ -110,7 +111,7 @@ export fn new_flag(e: &mut Emitter) -> &str {
 // A fresh block label (`if.then.1`, ...). The hint keeps the IR readable and
 // the counter keeps it unique.
 export fn new_label(e: &mut Emitter, hint: &str) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     e.label += 1;
     s.push(hint);
     s.push(".");
@@ -121,7 +122,7 @@ export fn new_label(e: &mut Emitter, hint: &str) -> &str {
 // Maps a display type name to a legal LLVM identifier. `sanitize` only
 // collapses `::`; glue helpers also see `[u8; 24]` and similar spellings.
 export fn symbol_name(s: &str) -> &str {
-    let mut out_s: str::String = str::String::make();
+    let mut out_s: string::String = string::String::make();
     let b = s.as_bytes();
     let mut i: usize = 0;
     while (i < b.len()) {
@@ -139,7 +140,7 @@ export fn symbol_name(s: &str) -> &str {
 
 // Collapses `::` to `__`, as LLVM symbol names cannot contain colons.
 export fn sanitize(s: &str) -> &str {
-    let mut out_s: str::String = str::String::make();
+    let mut out_s: string::String = string::String::make();
     let b = s.as_bytes();
     let mut i: usize = 0;
     while (i < s.len()) {
@@ -191,7 +192,7 @@ export fn type_name(e: &mut Emitter, id: i32) -> &str {
     let k = types::type_kind(&e.c.types, id);
     if (k == types::CTY_SLICE || k == types::CTY_STRREF) { return "%slice"; }
     if (k == types::CTY_NDVIEW) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("%ndview");
         s.push_i64(types::ndview_rank(&e.c.types, id) as i64);
         return s.as_str();
@@ -201,13 +202,13 @@ export fn type_name(e: &mut Emitter, id: i32) -> &str {
         return "ptr";
     }
     if (k == types::CTY_STRUCT) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("%struct.");
         s.push(sanitize(types::tname(&e.c.types, id)));
         return s.as_str();
     }
     if (k == types::CTY_ENUM) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("%enum.");
         s.push(sanitize(types::tname(&e.c.types, id)));
         return s.as_str();
@@ -215,7 +216,7 @@ export fn type_name(e: &mut Emitter, id: i32) -> &str {
     if (k == types::CTY_ARRAY) {
         let elem = types::elem(&e.c.types, id);
         let esz = types::size(elem, &mut e.c.types);
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("[");
         s.push_i64(types::array_len(&e.c.types, id) as i64);
         s.push(" x ");
@@ -369,7 +370,7 @@ export fn intern(e: &mut Emitter, s: &str) -> i32 {
         if (e.strings.get(i).as_str() == s) { return i as i32; }
         i += 1;
     }
-    let mut copy_s: str::String = str::String::make();
+    let mut copy_s: string::String = string::String::make();
     copy_s.push(s);
     e.strings.push(copy_s);
     return e.strings.len() as i32 - 1;
@@ -377,7 +378,7 @@ export fn intern(e: &mut Emitter, s: &str) -> i32 {
 
 // The LLVM symbol for an interned literal.
 export fn string_symbol(e: &mut Emitter, i: i32) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("@.str.");
     s.push_i64(i as i64);
     return s.as_str();
@@ -387,7 +388,7 @@ export fn string_symbol(e: &mut Emitter, i: i32) -> &str {
 
 // `Type__method`, the method mangling of §19.4.
 export fn method_symbol(e: &mut Emitter, recv: i32, name: &str) -> &str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("harmony__");
     s.push(sanitize(types::tname(&e.c.types, recv)));
     s.push("__");
@@ -402,7 +403,7 @@ export fn fn_symbol(e: &mut Emitter, h: i32) -> &str {
     if (n.abi != "") { return n.sval; }   // extern "C" fn definition: literal symbol
     if (n.self_ty != 0) { return method_symbol(e, n.self_ty, n.sval); }
     if (n.sval == "main") { return "harmony_main"; }
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("harmony__");
     s.push(sanitize(n.sval));
     return s.as_str();

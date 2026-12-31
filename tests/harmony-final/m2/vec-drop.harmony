@@ -1,5 +1,5 @@
 // M2: dropping a Vec drops every live element before freeing its block.
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/vec.hr";
 
 struct L { id: i32; }
 methods L {

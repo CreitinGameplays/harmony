@@ -5,7 +5,7 @@
 // explicit basic blocks and edges. The borrow checker therefore walks a real
 // CFG for definite-move dataflow, and the same instructions carry the
 // statement spans used by timeline diagnostics.
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 import "../ast/node.hr";
 
 export const I_SIMPLE: i32 = 1;

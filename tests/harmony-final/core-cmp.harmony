@@ -1,0 +1,49 @@
+// EXPECT: 42
+// library/core/cmp.hr — Ordering, compare, min/max/clamp.
+import "../../library/core/cmp.hr";
+
+fn ordering() -> i32 {
+    if (cmp::compare(1, 2) != cmp::Ordering::Less) { return 1; }
+    if (cmp::compare(2, 2) != cmp::Ordering::Equal) { return 2; }
+    if (cmp::compare(3, 2) != cmp::Ordering::Greater) { return 3; }
+    let l = cmp::Ordering::Less;
+    let e = cmp::Ordering::Equal;
+    let g = cmp::Ordering::Greater;
+    if (l.name() != "Less") { return 4; }
+    if (e.name() != "Equal") { return 5; }
+    if (g.name() != "Greater") { return 6; }
+    if (l.reverse() != Greater || e.reverse() != Equal || g.reverse() != Less) {
+        return 7;
+    }
+    if (!l.is_less() || l.is_equal() || l.is_greater()) { return 8; }
+    if (!e.is_equal() || e.is_less() || e.is_greater()) { return 9; }
+    if (!g.is_greater() || g.is_less() || g.is_equal()) { return 10; }
+    return 42;
+}
+
+fn helpers() -> i32 {
+    if (cmp::min<i32>(3, 7) != 3) { return 1; }
+    if (cmp::min<i32>(7, 3) != 3) { return 2; }
+    if (cmp::min<i32>(4, 4) != 4) { return 3; }
+    if (cmp::max<i32>(-5, -2) != -2) { return 4; }
+    if (cmp::max<i32>(-2, -5) != -2) { return 5; }
+    if (cmp::max<i32>(8, 8) != 8) { return 6; }
+    if (cmp::min<u8>(0u8, 255u8) != 0u8) { return 7; }
+    if (cmp::max<u8>(255u8, 0u8) != 255u8) { return 8; }
+
+    if (cmp::clamp<i32>(5, 0, 10) != 5) { return 9; }
+    if (cmp::clamp<i32>(-1, 0, 10) != 0) { return 10; }
+    if (cmp::clamp<i32>(11, 0, 10) != 10) { return 11; }
+    if (cmp::clamp<i32>(0, 0, 10) != 0) { return 12; }
+    if (cmp::clamp<i32>(10, 0, 10) != 10) { return 13; }
+    if (cmp::clamp<i32>(5, 5, 5) != 5) { return 14; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = ordering();
+    if (a != 42) { return 100 + a; }
+    let b = helpers();
+    if (b != 42) { return 200 + b; }
+    return 42;
+}

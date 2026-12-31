@@ -1,0 +1,166 @@
+// library/core/slice.hr — allocation-free helpers and iterators for slices.
+//
+// Slices (`&[T]`, `&mut [T]`) are compiler-provided fat references; every
+// helper here is ordinary library code over indexing, assignment, and the
+// iteration protocol. No allocation, no OS, no target-specific behavior.
+import "cmp.hr";
+
+export fn len<T>(s: &[T]) -> usize { return s.len(); }
+export fn is_empty<T>(s: &[T]) -> bool { return s.len() == 0; }
+
+// First/last element views, or `Empty` for an empty slice.
+export fn first<T>(s: &[T]) -> Maybe<&T> {
+    if (s.len() == 0) { return Empty; }
+    return Has(&s[0]);
+}
+
+export fn last<T>(s: &[T]) -> Maybe<&T> {
+    if (s.len() == 0) { return Empty; }
+    return Has(&s[s.len() - 1]);
+}
+
+export fn get<T>(s: &[T], i: usize) -> Maybe<&T> {
+    if (i >= s.len()) { return Empty; }
+    return Has(&s[i]);
+}
+
+export fn get_mut<T>(mut s: &mut [T], i: usize) -> Maybe<&mut T> {
+    if (i >= s.len()) { return Empty; }
+    return Has(&mut s[i]);
+}
+
+export fn contains<T: eq + copy>(s: &[T], value: T) -> bool {
+    let mut i: usize = 0;
+    while (i < s.len()) {
+        if (s[i] == value) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+// Forward iterator over a shared slice.
+export struct Iter<life a, T> {
+    s: &life(a) [T];
+    pos: usize;
+}
+
+methods<life a, T> Iter<life(a), T> {
+    export fn next(&mut self) -> Maybe<&life(a) T> {
+        if (self.pos >= self.s.len()) { return Empty; }
+        let p = self.pos;
+        self.pos += 1;
+        return Has(&self.s[p]);
+    }
+
+    export fn len(&self) -> usize { return self.s.len() - self.pos; }
+}
+
+export fn iter<life a, T>(s: &life(a) [T]) -> Iter<life(a), T> {
+    return Iter<life(a), T> { .s = s, .pos = 0 };
+}
+
+// Forward iterator over a mutable slice. Each yielded reference is exclusive
+// and valid for the lifetime of the source slice.
+export struct IterMut<life a, T> {
+    s: &mut life(a) [T];
+    pos: usize;
+}
+
+methods<life a, T> IterMut<life(a), T> {
+    export fn next(&mut self) -> Maybe<&mut life(a) T> {
+        if (self.pos >= self.s.len()) { return Empty; }
+        let p = self.pos;
+        self.pos += 1;
+        return Has(&mut self.s[p]);
+    }
+
+    export fn len(&self) -> usize { return self.s.len() - self.pos; }
+}
+
+export fn iter_mut<life a, T>(mut s: &mut life(a) [T]) -> IterMut<life(a), T> {
+    return IterMut<life(a), T> { .s = s, .pos = 0 };
+}
+
+// Split a shared slice at `mid` (0..=len). Out-of-range `mid` traps because
+// the underlying slice bounds check fires.
+export fn split_at<life a, T>(s: &life(a) [T], mid: usize) -> [&life(a) [T]; 2] {
+    let n = s.len();
+    let a = &s[0..mid];
+    let b = &s[mid..n];
+    return [a, b];
+}
+
+// Split a mutable slice into two non-overlapping mutable halves.
+export fn split_at_mut<life a, T>(mut s: &mut life(a) [T], mid: usize)
+        -> [&mut life(a) [T]; 2] {
+    let n = s.len();
+    let a = &mut s[0..mid];
+    let b = &mut s[mid..n];
+    return [a, b];
+}
+
+// Reverses a slice in place.
+export fn reverse<T: copy>(mut s: &mut [T]) {
+    if (s.len() <= 1) { return; }
+    let mut i: usize = 0;
+    let mut j: usize = s.len() - 1;
+    while (i < j) {
+        let tmp = s[i];
+        s[i] = s[j];
+        s[j] = tmp;
+        i += 1;
+        j -= 1;
+    }
+}
+
+// In-place insertion sort using the built-in ordering operators. Stable: equal
+// elements keep their relative order.
+export fn sort<T: ord + copy>(mut s: &mut [T]) {
+    let n = s.len();
+    if (n <= 1) { return; }
+    let mut i: usize = 1;
+    while (i < n) {
+        let mut j = i;
+        while (j > 0) {
+            if (!(s[j] < s[j - 1])) { break; }
+            let tmp = s[j];
+            s[j] = s[j - 1];
+            s[j - 1] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+// In-place stable insertion sort with a comparator returning <0, 0, or >0.
+export fn sort_by<T: copy>(mut s: &mut [T], cmp: fn(&T, &T) -> i32) {
+    let n = s.len();
+    if (n <= 1) { return; }
+    let mut i: usize = 1;
+    while (i < n) {
+        let mut j = i;
+        while (j > 0) {
+            let c: i32 = cmp(&s[j - 1], &s[j]);
+            if (c <= 0) { break; }
+            let tmp = s[j];
+            s[j] = s[j - 1];
+            s[j - 1] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+// A caller-supplied comparator for the common ascending integer case.
+export fn ascending_i32(a: &i32, b: &i32) -> i32 {
+    if (*a < *b) { return -1; }
+    if (*a > *b) { return 1; }
+    return 0;
+}
+
+// Descending integer comparator.
+export fn descending_i32(a: &i32, b: &i32) -> i32 {
+    if (*a > *b) { return -1; }
+    if (*a < *b) { return 1; }
+    return 0;
+}

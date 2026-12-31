@@ -1,0 +1,117 @@
+// EXPECT: 42
+// library/core/fmt.hr — allocation-free formatting helpers and FmtSpec.
+import "../../library/core/fmt.hr";
+
+fn specs() -> i32 {
+    let a = fmt::make_spec(5, 2, 1, true);
+    if (a.width != 5usize) { return 1; }
+    if (a.zero != true) { return 2; }
+    if (a.style != fmt::FmtStyle::Debug) { return 3; }
+    switch (a.precision) {
+        case Has(v): { if (v != 2usize) { return 4; } }
+        case Empty: { return 5; }
+    }
+    let b = fmt::make_spec(0, -1, 2, false);
+    if (b.width != 0usize || b.zero != false) { return 6; }
+    if (b.style != fmt::FmtStyle::Hex) { return 7; }
+    switch (b.precision) { case Has(v): { return 8; } case Empty: { } }
+    let c = fmt::make_spec(-3, -1, 3, false);
+    if (c.width != 0usize || c.style != fmt::FmtStyle::UpperHex) { return 9; }
+    let d = fmt::make_spec(1, 0, 0, false);
+    switch (d.precision) {
+        case Has(v): { if (v != 0usize) { return 10; } }
+        case Empty: { return 11; }
+    }
+    return 42;
+}
+
+fn digits() -> i32 {
+    let mut buf: [u8; 20] = [0u8; 20];
+    let at = fmt::unsigned_digits(&mut buf[..], 0u64, fmt::FmtStyle::Default);
+    if (at != 19usize || buf[19] != 48u8) { return 1; }
+    let at2 = fmt::unsigned_digits(&mut buf[..], 12345u64, fmt::FmtStyle::Default);
+    if (at2 != 15usize) { return 2; }
+    if (buf[15] != 49u8 || buf[16] != 50u8 || buf[19] != 53u8) { return 3; }
+    let at3 = fmt::unsigned_digits(&mut buf[..], 255u64, fmt::FmtStyle::Hex);
+    if (at3 != 18usize || buf[18] != 102u8 || buf[19] != 102u8) { return 4; }
+    let at4 = fmt::unsigned_digits(&mut buf[..], 255u64, fmt::FmtStyle::UpperHex);
+    if (at4 != 18usize || buf[18] != 70u8 || buf[19] != 70u8) { return 5; }
+    let at5 = fmt::unsigned_digits(&mut buf[..], num_u64_max(), fmt::FmtStyle::Default);
+    if (at5 != 0usize) { return 6; }
+
+    let mut sbuf: [u8; 20] = [0u8; 20];
+    let s0 = fmt::signed_digits(&mut sbuf[..], 0i64, fmt::FmtStyle::Default);
+    if (s0 != 19usize || sbuf[19] != 48u8) { return 7; }
+    let s1 = fmt::signed_digits(&mut sbuf[..], -987i64, fmt::FmtStyle::Default);
+    if (s1 != 16usize || sbuf[16] != 45u8 || sbuf[17] != 57u8) { return 8; }
+
+    // IntegerText owns a stack buffer, including i64::MIN and chars.
+    let mintext = fmt::IntegerText::signed(num_i64_min(), fmt::FmtStyle::Default);
+    if (mintext.as_str() != "-9223372036854775808") { return 9; }
+    let hext = fmt::IntegerText::unsigned(48879u64, fmt::FmtStyle::Hex);
+    if (hext.as_str() != "beef") { return 10; }
+    let chart = fmt::IntegerText::character('é', fmt::FmtStyle::Default);
+    if (chart.as_str() != "é") { return 11; }
+    let dbg = fmt::IntegerText::character_debug('\n', fmt::FmtStyle::Debug);
+    if (dbg.as_str() != "'\\n'") { return 12; }
+    let quote = fmt::IntegerText::character_debug('\'', fmt::FmtStyle::Debug);
+    if (quote.as_str() != "'\\''") { return 13; }
+    return 42;
+}
+
+fn num_u64_max() -> u64 { return 18446744073709551615u64; }
+fn num_i64_min() -> i64 { return -9223372036854775807i64 - 1i64; }
+
+fn text_helpers() -> i32 {
+    if (fmt::boolean_text(true) != "true") { return 1; }
+    if (fmt::boolean_text(false) != "false") { return 2; }
+    if (fmt::scalar_count("") != 0) { return 3; }
+    if (fmt::scalar_count("abc") != 3) { return 4; }
+    if (fmt::scalar_count("é中😀") != 3) { return 5; }
+    if (fmt::sign("-12") != "-") { return 6; }
+    if (fmt::sign("12") != "") { return 7; }
+    if (fmt::magnitude_view("-12") != "12") { return 8; }
+    if (fmt::magnitude_view("12") != "12") { return 9; }
+    if (fmt::text_prefix("héllo", 2) != "hé") { return 10; }
+    if (fmt::text_prefix("héllo", 0) != "") { return 11; }
+    if (fmt::text_prefix("héllo", -1) != "héllo") { return 12; }
+    if (fmt::text_prefix("héllo", 99) != "héllo") { return 13; }
+    if (fmt::text_prefix("", 3) != "") { return 14; }
+    return 42;
+}
+
+fn floats() -> i32 {
+    let zero: f64 = 0.0;
+    let nan = zero / zero;
+    let ft = fmt::FloatText::format(nan, -1);
+    if (ft.as_str() != "NaN") { return 1; }
+    let inf = 1.0 / zero;
+    let fit = fmt::FloatText::format(inf, -1);
+    if (fit.as_str() != "inf") { return 2; }
+    let ninf = -1.0 / zero;
+    let nfit = fmt::FloatText::format(ninf, -1);
+    if (nfit.as_str() != "-inf") { return 3; }
+    let f15 = fmt::FloatText::format(1.5, -1);
+    if (f15.as_str() != "1.5") { return 4; }
+    let f0 = fmt::FloatText::format(0.0, -1);
+    if (f0.as_str() != "0.0") { return 5; }
+    let fneg = fmt::FloatText::format(-2.25, -1);
+    if (fneg.as_str() != "-2.25") { return 6; }
+    let fprec = fmt::FloatText::format(1.5, 2);
+    if (fprec.as_str() != "1.50") { return 7; }
+    let fprec0 = fmt::FloatText::format(1.5, 0);
+    if (fprec0.as_str() != "1") { return 8; }
+    return 42;
+}
+
+fn main() -> i32 {
+    let a = specs();
+    if (a != 42) { return 100 + a; }
+    let b = digits();
+    if (b != 42) { return 200 + b; }
+    let c = text_helpers();
+    if (c != 42) { return 300 + c; }
+    let d = floats();
+    if (d != 42) { return 400 + d; }
+    return 42;
+}

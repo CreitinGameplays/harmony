@@ -1,7 +1,8 @@
 // Compile-time grammar for the formatting intrinsic. No codegen or runtime
 // dependencies: the expander consumes this plan before type checking.
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 
 export copy struct Piece {
     start: usize;
@@ -14,7 +15,7 @@ export copy struct Piece {
 }
 
 export struct Format {
-    text: str::String;
+    text: string::String;
     pieces: vec::Vec<Piece>;
     fields: usize;
     valid: bool;
@@ -47,7 +48,7 @@ fn text_piece(f: &mut Format, start: usize) {
 }
 
 export fn parse(s: &str) -> Format {
-    let mut f = Format { .text = str::String::make(), .pieces = vec::Vec<Piece>::make(),
+    let mut f = Format { .text = string::String::make(), .pieces = vec::Vec<Piece>::make(),
                          .fields = 0, .valid = false };
     let bytes = s.as_bytes();
     let mut i: usize = 0;

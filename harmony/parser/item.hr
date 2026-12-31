@@ -9,6 +9,7 @@
 // both markers. The `export` flag is recorded the way the checker reads it:
 // `ival` bit 1 for items, plain `ival` for a `copy` struct/enum.
 import "../../library/core/str.hr";
+import "../../library/alloc/string.hr";
 import "../../harmony/lexer/token.hr";
 import "../../harmony/ast/node.hr";
 import "pctx.hr";
@@ -141,7 +142,7 @@ export fn parse_generics(p: &mut pctx::Parser, onto: i32) -> bool {
                 return false;
             }
             let h = pctx::node_here(p, node::AST_PARAM);
-            let mut name: str::String = str::String::make();
+            let mut name: string::String = string::String::make();
             name.push(pctx::cur_word(p));
             pctx::advance(p);
             if (pctx::eat(p, token::TokKind::Colon)) {

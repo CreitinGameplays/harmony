@@ -45,6 +45,7 @@ negative() {
 }
 
 positive "$CASES/prelude_write.harmony"
+positive "$CASES/core-all.harmony"
 negative "$CASES/missing_on_trap.harmony"
 negative "$CASES/heap_no_alloc.harmony"
 positive "$CASES/with_alloc.harmony"
@@ -78,6 +79,19 @@ if "$HB" build --freestanding "$CASES/bare_start.harmony" -o "$TMP/bare.bin" >"$
 else
     bad "freestanding build produces ELF with user _start/on_trap"
     sed 's/^/     /' "$TMP/build.out" | head -8
+fi
+
+# The allocation-free core links and runs with zero allocator/OS symbols.
+if "$HB" build --freestanding "$CASES/core-all.harmony" -o "$TMP/core.bin" >"$TMP/core.out" 2>&1 \
+   && [ -x "$TMP/core.bin" ] \
+   && ! nm "$TMP/core.bin" 2>/dev/null | grep -qE 'lc_os_|lc_thread_|harmony__harmony_alloc' \
+   && ! objdump -d "$TMP/core.bin" 2>/dev/null | grep -qE 'call.*<(lc_alloc|lc_os_)'; then
+    ok "allocation-free core links in freestanding mode with zero OS/allocator calls"
+else
+    bad "allocation-free core links in freestanding mode with zero OS/allocator calls"
+    sed 's/^/     /' "$TMP/core.out" | head -8
+    nm "$TMP/core.bin" 2>/dev/null | grep -E 'lc_os_|lc_thread_|harmony__harmony_alloc' | head -5
+    objdump -d "$TMP/core.bin" 2>/dev/null | grep -E 'call.*<(lc_alloc|lc_os_)' | head -5
 fi
 
 # --target, --entry, and --no-rt-mem are accepted and affect the link.

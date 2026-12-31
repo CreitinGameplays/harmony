@@ -1,8 +1,9 @@
 // WANT: FMT-01
 import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
+import "../../../library/alloc/string.hr";
 
 fn main() {
-    let mut out = str::String::make();
+    let mut out = string::String::make();
     #fmt::write(&mut out, "{:.2}", 42i32);
 }

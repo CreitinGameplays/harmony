@@ -1,0 +1,62 @@
+// FLAGS: --freestanding
+// The whole allocation-free `core` surface works with no OS and no allocator.
+import "../../../library/core/raw.hr";
+import "../../../library/core/num.hr";
+import "../../../library/core/cmp.hr";
+import "../../../library/core/char.hr";
+import "../../../library/core/str.hr";
+import "../../../library/core/slice.hr";
+import "../../../library/core/range.hr";
+import "../../../library/core/fmt.hr";
+import "../../../library/core/macros.hr";
+import "../../../library/core/mem.hr";
+import "../../../library/core/prelude.hr";
+import "../../../library/core/trap.hr";
+
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    while (true) { }
+}
+
+fn exercise() -> i32 {
+    let mut x: i32 = 7;
+    let p: raw mut i32 = raw(&mut x);
+    raw::write<i32>(p, 9);
+    if (x != 9) { return 1; }
+
+    let v: i8 = 100i8;
+    let added = v.try_add(27i8);
+    switch (added) {
+        case Has(x): { if (x != 127i8) { return 2; } }
+        case Empty: { return 2; }
+    }
+    if (cmp::max<i32>(3, 4) != 4) { return 3; }
+    let c = char::from_code(233u32);
+    switch (c) {
+        case Has(ch): { if (!char::is_alphabetic(ch)) { return 4; } }
+        case Empty: { return 5; }
+    }
+    if (!str::valid_utf8("héllo")) { return 6; }
+    let mut arr: [i32; 3] = [3, 1, 2];
+    slice::sort<i32>(&mut arr[..]);
+    if (arr[0] != 1 || arr[2] != 3) { return 7; }
+    let mut r = range::half_open<i32>(0, 3);
+    let mut sum: i32 = 0;
+    for (i : r) { sum += i; }
+    if (sum != 3) { return 8; }
+    if (!#macros::all_true(true, true)) { return 9; }
+    if (mem::align8(9usize) != 16usize) { return 10; }
+    let t = fmt::IntegerText::unsigned(255u64, fmt::FmtStyle::Hex);
+    if (t.as_str() != "ff") { return 11; }
+    if (trap::TrapCode::Index.name() != "T-INDEX") { return 12; }
+    let mut a: i32 = 1;
+    let mut b: i32 = 2;
+    prelude::swap<i32>(&mut a, &mut b);
+    if (a != 2 || b != 1) { return 13; }
+    return 0;
+}
+
+export extern "C" fn _start() -> never {
+    let r = exercise();
+    if (r != 0) { trap("core freestanding exercise failed"); }
+    while (true) { }
+}

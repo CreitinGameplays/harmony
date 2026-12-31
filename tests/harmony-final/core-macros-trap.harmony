@@ -1,0 +1,9 @@
+// EXPECT-TRAP: T-USER
+// library/core/macros.hr — debug_assert_msg traps with the caller message.
+import "../../library/core/macros.hr";
+
+fn main() -> i32 {
+    let value: i32 = 3;
+    #macros::debug_assert_msg(value > 5, "value must exceed five");
+    return 42;
+}

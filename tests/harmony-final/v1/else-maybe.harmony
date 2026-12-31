@@ -1,6 +1,6 @@
 // `else return;` forwards Empty for Maybe, and `else { ... };` has no
 // payload binding. The success payload becomes the binding after the clause.
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/vec.hr";
 
 fn head(v: &vec::Vec<i32>) -> Maybe<i32> {
     if (v.len() == 0) { return Empty; }

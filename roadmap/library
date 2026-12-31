@@ -20,24 +20,24 @@ Windows/macOS backends and the remaining `std` modules are still future work.
 
 | Area | Path | Status | Notes |
 |---|---|---|---|
-| core | `core/prelude.hr` | `[/]` | `swap`/`replace` live here; `Maybe`/`Outcome` are compiler-registered templates; `trap`/`assert`/`unreachable`/`exit` are compiler builtins. |
-| core | `core/mem.hr` | `[/]` | Chunked arena used by the compiler; still calls `alloc`/`dealloc`. L0 decision: arena moves to compiler-internal `harmony/driver/arena.hr`; `core/mem.hr` keeps only allocation-free helpers. |
-| core | `core/raw.hr` | `[ ]` | Raw intrinsics (`Raw::null`, `is_null`, `plus`/`minus`, `read`/`write`, `reinterpret`, volatile variants) are compiler methods/builtins today. |
-| core | `core/num.hr` | `[ ]` | Numeric checked/wrapping/saturating methods and narrow/wrap/sat/approx are not yet library modules. |
-| core | `core/cmp.hr` | `[ ]` | `min`/`max`/`clamp`/`Ordering` helpers missing. L0 decision: plain `Ordering` enum lives here, not as compiler magic. |
-| core | `core/char.hr` | `[ ]` | Character classification/case helpers missing. |
-| core | `core/str.hr` | `[/]` | Byte helpers and `String` exist here; `String` owns a `Vec<u8>` and must move to `alloc/string.hr` (L0: atomic split, no shims). UTF-8 validation/chars/split helpers need the new split. |
-| core | `core/slice.hr` | `[ ]` | Slice helpers, iterators, `split_at_mut`, `sort_by` missing. |
-| core | `core/range.hr` | `[ ]` | `Range`/`RangeInclusive` library structs missing; L0: syntax stays a direct lowering in v1 while explicit structs use `next`. |
-| core | `core/fmt.hr` | `[/]` | Formatting helpers, `FmtSpec`/`FmtStyle`, and `#write`/`#writeln` macros exist. L0: sink boundary is the structural `write_str`/`write_byte` protocol; no required concrete `Formatter` type. |
-| core | `core/trap.hr` | `[/]` | Added `TrapCode`, `Location`, and the freestanding `on_trap` contract; trap/assert/unreachable builtins still lower via compiler/runtime hooks. |
-| core | `core/macros.hr` | `[ ]` | Core helper macros (`#or_else`, `#all_true`, `#debug_assert`, …) missing. |
-| core | `core/vec.hr` | `[/]` | Working `Vec<T>` used heavily by the compiler; L0 decision: atomic move to `alloc/vec.hr`, no compatibility shim. |
-| core | `core/fmt_debug.hr` | `[/]` | Allocation-free debug segments; keep as an internal `fmt` helper or fold into `fmt.hr`. |
-| alloc | `alloc/string.hr` | `[/]` | Currently only the `#format` macro re-export; `String` itself still lives in `core/str.hr`. |
+| core | `core/prelude.hr` | `[x]` | `swap`/`replace` delegate to `core/mem.hr`; boundary documented (Maybe/Outcome templates, trap/assert/exit and drop/leak intrinsics, Ordering in cmp.hr). |
+| core | `core/mem.hr` | `[x]` | Allocation-free ownership/alignment helpers (`swap`, `replace`, `size_of`, `align_up`, `align8`, `is_aligned`). The compiler arena moved to `harmony/driver/arena.hr`. |
+| core | `core/raw.hr` | `[x]` | Generic wrappers over `Raw::null`/`is_null`/`plus`/`minus`/`read`/`write`/volatile ops, address conversions, and `reinterpret_bits`. |
+| core | `core/num.hr` | `[x]` | Exported MIN/MAX constants; `try_*`/`wrap_*`/`sat_*` methods on every integer type; generic `narrow`/`wrap`/`sat`/`approx` conversions with edge tests. |
+| core | `core/cmp.hr` | `[x]` | `Ordering` enum (+methods), generic `compare`, `min`, `max`, `clamp`. |
+| core | `core/char.hr` | `[x]` | Scalar conversion/validation, ASCII/Unicode classification and case mapping with range-table coverage. |
+| core | `core/str.hr` | `[x]` | Allocation-free `&str` views, UTF-8 validation/decoding, `chars()`, `bytes()`, `split`, find, trim, boundary checks. Owned `String` moved to `alloc/string.hr`. |
+| core | `core/slice.hr` | `[x]` | `len`/empty/first/last/get/get_mut/contains, `Iter`/`IterMut`, `split_at`/`split_at_mut`, `reverse`, `sort`, `sort_by` (stable). |
+| core | `core/range.hr` | `[x]` | `Range<T>`/`RangeInclusive<T>` with `next` and safe end handling; explicit structs iterate via the standard protocol. |
+| core | `core/fmt.hr` | `[x]` | Allocation-free formatting metadata/helpers and `#write`/`#writeln`; diagnostics moved to `alloc/diagfmt.hr`. |
+| core | `core/trap.hr` | `[x]` | `TrapCode` names, `Location` (+`empty`/`is_known`), `on_trap` contract; builtin boundary documented. |
+| core | `core/macros.hr` | `[x]` | `#or_else`, `#or_else_outcome`, `#all_true`, `#any_true`, `#debug_assert`, `#debug_assert_msg`, `#min`, `#max`, `#clamp`. |
+| core | `core/fmt_debug.hr` | `[x]` | Allocation-free quoted debug segments; covered by existing format tests. |
+| alloc | `alloc/string.hr` | `[x]` | Owned `String` over `Vec<u8>` moved here; `#format` macro updated to `string::String`; all compiler/tests imports migrated atomically. |
+| alloc | `alloc/vec.hr` | `[x]` | Moved from `core/vec.hr`; all imports migrated atomically (no shim). |
+| alloc | `alloc/diagfmt.hr` | `[x]` | Hosted diagnostic data/module (`diagfmt::Diag`, renderers) moved out of core; compiler imports use `diagfmt::`. |
 | alloc | `alloc/alloc.hr` | `[ ]` | Allocator hook/OOM policy (`ALLOC-01` exists; freestanding `harmony_alloc`/`harmony_dealloc` bridge exists). |
 | alloc | `alloc/heap.hr` | `[ ]` | `Heap<T>` remains a compiler-recognized lang item; methods/cleanup/into_raw/from_raw need the library boundary. |
-| alloc | `alloc/vec.hr` | `[ ]` | Move `core/vec.hr` here and update compiler imports. |
 | alloc | `alloc/shared.hr` | `[ ]` | `std/shared.hr` exists; it only needs allocation and should move to `alloc/`. |
 | alloc | `alloc/nd.hr` | `[ ]` | `std/nd.hr` exists; move to `alloc/` once `vec` moves. |
 | alloc | `alloc/collections/{hashmap,deque,btree}.hr` | `[ ]` | HashMap/HashSet, ring-buffer Deque, optional ordered B-tree. |
@@ -233,43 +233,48 @@ than duplicating it. The compiler keeps no `Ordering` magic.
 | `std/math` | `core`, platform math backend (`libm` wrapper) | OS files/process |
 | `harmony/driver/*` (compiler-only) | `core`, `alloc`, `std` facade, compiler internals | platform syscalls/paths directly |
 
-### L1 — `library/core` allocation-free foundation `[ ]`
+### L1 — `library/core` allocation-free foundation `[x]`
 
 Goal: `core.hlib` builds with `--freestanding` and no allocator (`ALLOC-01`
 unless `--with-alloc`), with zero OS symbols and zero allocator calls.
 
-- [ ] `core/prelude.hr`: settle prelude exports (`Maybe`, `Outcome`, `Ordering`,
-      `trap`/`assert`/`unreachable`) and compiler/runtime boundary.
-- [ ] `core/mem.hr`: split allocation-free memory/ownership helpers
-      (`drop`/`leak`/`swap`/`replace`, size/align helpers) from the compiler
-      arena; keep the arena compiler-internal or move it to a hosted module.
-- [ ] `core/raw.hr`: expose raw-pointer tools and volatile `read_volatile`/
-      `write_volatile` wrappers over the existing intrinsics (no new magic
-      attributes).
-- [ ] `core/num.hr`: checked/wrapping/saturating arithmetic helpers,
-      `MIN`/`MAX`, narrow/wrap/sat/approx conversions.
-- [ ] `core/cmp.hr`: `min`, `max`, `clamp`, `Ordering`.
-- [ ] `core/char.hr`: scalar conversion, ASCII/Unicode classification and case.
-- [ ] `core/str.hr`: split UTF-8 validation, `chars()`, `bytes()`, `find`,
-      `split`, boundary checks from owned `String`; keep allocation-free views
-      usable by `#writeln` formatting.
-- [ ] `core/slice.hr`: slice helpers, `Iter`/`IterMut`, `split_at_mut`,
-      `sort_by` over fixed arrays/slices.
-- [ ] `core/range.hr`: `Range`, `RangeInclusive` as lowering targets for
-      `a..b`/`a..=b`.
-- [ ] `core/fmt.hr`: settle `Formatter`/`show`/`show_spec` protocol; preserve
-      `#write`/`#writeln` and all `FMT-01` behavior; keep format helpers
-      allocation-free.
-- [ ] `core/trap.hr`: finish `TrapCode`/`Location`/`on_trap` boundary and
-      decide which trap/assert builtins remain compiler intrinsics versus
-      library wrappers.
-- [ ] `core/macros.hr`: core macros (`#or_else`, `#all_true`, `#debug_assert`,
-      etc.) built on the macro system.
-- [ ] Gate: focused unit tests for every core module; freestanding kernel test
-      (`tests/kernel-x86_64/run.sh`) and `tests/harmony/freestanding.sh` pass;
-      no OS/allocator references in `core`; `core` uses only defined-width
-      integers/`usize` and no target-specific or OS-specific calls; format/IR
-      determinism preserved.
+- [x] `core/prelude.hr`: settled prelude exports/boundary: `swap`/`replace`
+      delegate to `core/mem.hr`; `Maybe`/`Outcome` templates, trap builtins,
+      and `drop`/`leak` remain compiler/runtime intrinsics; `Ordering` lives in
+      `core/cmp.hr`.
+- [x] `core/mem.hr`: allocation-free helpers (`swap`, `replace`, `size_of`,
+      `align_up`, `align8`, `is_aligned`); the compiler arena moved to
+      `harmony/driver/arena.hr`; `drop`/`leak` stay documented intrinsics.
+- [x] `core/raw.hr`: generic `null`/`is_null`/`read`/`write`/`plus`/`minus`,
+      volatile load/store wrappers, address conversions, `reinterpret_bits`.
+- [x] `core/num.hr`: exported MIN/MAX constants, checked/wrapping/saturating
+      add/sub/mul/neg methods on all integer types, and generic
+      `narrow`/`wrap`/`sat`/`approx` conversions.
+- [x] `core/cmp.hr`: `Ordering` enum (+ methods), `compare`, `min`, `max`,
+      `clamp`.
+- [x] `core/char.hr`: scalar validation/conversion, ASCII/Unicode
+      classification and case mapping.
+- [x] `core/str.hr`: allocation-free views plus UTF-8 validation/decoding,
+      `chars()`, `bytes()`, `find`, `split`, trim, and boundary checks; owned
+      `String` moved to `alloc/string.hr`.
+- [x] `core/slice.hr`: helpers, `Iter`/`IterMut`, `split_at`/`split_at_mut`,
+      `reverse`, `sort`, `sort_by` (stable insertion sort).
+- [x] `core/range.hr`: `Range`/`RangeInclusive` structs with `next`, empty and
+      descending handling, and overflow-safe inclusive end.
+- [x] `core/fmt.hr`: allocation-free `FmtSpec`/`FmtStyle` + helpers, sink
+      protocol, `#write`/`#writeln`; all `FMT-01` behavior preserved. Diagnostics
+      moved to `alloc/diagfmt.hr`.
+- [x] `core/trap.hr`: `TrapCode`/`Location`/`on_trap` boundary documented;
+      `Location::empty`/`is_known` added.
+- [x] `core/macros.hr`: `#or_else`, `#or_else_outcome`, `#all_true`,
+      `#any_true`, `#debug_assert`, `#debug_assert_msg`, `#min`, `#max`,
+      `#clamp`.
+- [x] Gate: focused tests added for every core module (plus trap/edge cases);
+      `tests/kernel-x86_64/run.sh` and `tests/harmony/freestanding.sh` pass
+      (including `core-all` freestanding build with zero OS/allocator calls);
+      no OS/allocator call/reference in `core`; only defined-width integers and
+      `usize`; format/IR determinism preserved (`driver.sh` self-host
+      stage1==2==3).
 
 ### L2 — `library/alloc` (allocator-backed, still OS-free) `[ ]`
 
@@ -279,11 +284,12 @@ and works under `--freestanding --with-alloc` as well as hosted.
 - [ ] `alloc/alloc.hr`: typed `alloc<T>`/`dealloc`, OOM trap policy (`T-OOM`),
       `harmony_alloc`/`harmony_dealloc` hook contract documentation + tests.
 - [ ] `alloc/heap.hr`: `Heap<T>`, cleanup, `into_raw`/`from_raw` boundary.
-- [ ] `alloc/vec.hr`: move `core/vec.hr` (`make`, `filled`, `get`, `set`,
+- [x] `alloc/vec.hr`: move `core/vec.hr` (`make`, `filled`, `get`, `set`,
       `push`, `pop`, `clear`, `release`, `reserve`, growth) and update compiler
-      imports.
-- [ ] `alloc/string.hr`: move/own `String` from `core/str.hr` (`own`, `push`,
+      imports. *(Moved early as part of the L1 allocation-free core gate.)*
+- [x] `alloc/string.hr`: move/own `String` from `core/str.hr` (`own`, `push`,
       `push_str`, `clone`, UTF-8 invariants) and keep the `#format` macro.
+      *(Moved early with atomic `string::String` import migration.)*
 - [ ] `alloc/shared.hr`: move `std/shared.hr` (`Shared`/`Weak`, explicit
       `release`), retarget imports/tests.
 - [ ] `alloc/nd.hr`: move `std/nd.hr` (`NdVec` over `Vec<T>`), retarget

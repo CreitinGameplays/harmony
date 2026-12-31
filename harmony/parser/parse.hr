@@ -17,6 +17,7 @@
 // after a field name only when the matching `>` is followed by `(`, which is
 // the one extra token of lookahead the spec allows.
 import "../../library/core/str.hr";
+import "../../library/alloc/string.hr";
 import "../../harmony/lexer/token.hr";
 import "../../harmony/ast/node.hr";
 import "pctx.hr";
@@ -37,7 +38,7 @@ import "pctx.hr";
 // `life` "(" ID|static ")" -> "life(a)". The cursor sits on the `life`
 // identifier. Returns the synthesized string, or "" after a stop.
 export fn parse_life_use(p: &mut pctx::Parser) -> &str {
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     out.push("life(");
     pctx::advance(p);   // life
     if (!pctx::expect(p, token::TokKind::LParen, "add `(` after `life`")) {
@@ -66,7 +67,7 @@ export fn parse_path_name(p: &mut pctx::Parser) -> &str {
                          "A path starts with an identifier here.");
         return "";
     }
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     out.push(pctx::cur_word(p));
     pctx::advance(p);
     while (pctx::at(&*p, token::TokKind::DColon)) {
@@ -1023,7 +1024,7 @@ fn parse_path_expr(p: &mut pctx::Parser) -> i32 {
             // harmony-base builds a PATH whose sval is the full name and
             // whose kids are the type args, then a CALL in the `(...)` case.
             if (use_ty && pctx::at(&*p, token::TokKind::DColon)) {
-                let mut full: str::String = str::String::make();
+                let mut full: string::String = string::String::make();
                 full.push(name);
                 while (pctx::at(&*p, token::TokKind::DColon)) {
                     pctx::advance(p);

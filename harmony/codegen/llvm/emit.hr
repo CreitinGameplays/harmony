@@ -5,7 +5,8 @@
 // (source order, then first-instantiation order), so the IR bytes are a pure
 // function of the input program (docs/harmony.md §19.4).
 import "../../../library/core/str.hr";
-import "../../../library/core/vec.hr";
+import "../../../library/alloc/string.hr";
+import "../../../library/alloc/vec.hr";
 import "../../../library/std/sys.hr";
 import "../../ast/node.hr";
 import "../../sema/types.hr";
@@ -47,7 +48,7 @@ fn collect_strings(e: &mut context::Emitter, h: i32) {
 
 fn hex_digit(b: i32) -> &str {
     let h = "0123456789abcdef";
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push_byte(h.as_bytes()[(b >> 4) & 0xF]);
     s.push_byte(h.as_bytes()[b & 0xF]);
     return s.as_str();
@@ -414,7 +415,7 @@ fn emit_fn(e: &mut context::Emitter, h: i32) {
         if (context::is_self_param(p.sval)) { bindname = "self"; }
         if (context::is_aggregate(e, p.ty)
             || (context::is_self_param(p.sval) && !types::is_ref(&e.c.types, p.ty))) {
-            let mut slot: str::String = str::String::make();
+            let mut slot: string::String = string::String::make();
             slot.push("%arg");
             slot.push_i64(i as i64);
             context::local_declare(e, bindname, slot.as_str(), p.ty);
@@ -710,10 +711,10 @@ fn resolve_jobs(requested: i32) -> usize {
 }
 
 fn chunk_path(i: usize) -> &str {
-    let mut stem: str::String = str::String::make();
+    let mut stem: string::String = string::String::make();
     stem.push("-emit-");
     stem.push_i64(i as i64);
-    let mut suffix: str::String = str::String::make();
+    let mut suffix: string::String = string::String::make();
     suffix.push(".chunk");
     return sys::temp_path(stem.as_str(), suffix.as_str());
 }
@@ -733,7 +734,7 @@ export fn emit_module(c: &mut check::Checker, program: i32,
     // hundreds of forks for almost empty chunks.
     let max_jobs: usize = handles.len() / MIN_PARALLEL_FNS;
     if (jobs > max_jobs) { jobs = max_jobs; }
-    let mut out: str::String = str::String::make();
+    let mut out: string::String = string::String::make();
     out.push(base);
     if (jobs <= 1 || handles.len() < MIN_PARALLEL_FNS) {
         out.push(emit_functions(c, program, &handles, 0, handles.len()));
@@ -793,8 +794,8 @@ export fn emit_module(c: &mut check::Checker, program: i32,
 // the deterministic function order. The driver pipes each chunk to its own
 // clang, so no `.ll` file is written by default.
 export fn emit_module_chunks(c: &mut check::Checker, program: i32,
-                             jobs_requested: i32) -> vec::Vec<str::String> {
-    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+                             jobs_requested: i32) -> vec::Vec<string::String> {
+    let mut out: vec::Vec<string::String> = vec::Vec<string::String>::make();
     let base = emit_prelude(c, program);
     let handles = function_handles(&*c, program);
     let mut jobs = resolve_jobs(jobs_requested);
@@ -818,7 +819,7 @@ export fn emit_module_chunks(c: &mut check::Checker, program: i32,
             emit_fn(&mut e, *handles.get(i));
             i += 1;
         }
-        let mut chunk: str::String = str::String::make();
+        let mut chunk: string::String = string::String::make();
         chunk.push(e.out.as_str());
         out.push(chunk);
         w += 1;

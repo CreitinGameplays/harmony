@@ -8,9 +8,10 @@
 // Recovery policy matches harmony-base: a stop enters panic mode, and
 // `sync` skips to just after the next `;` or up to the enclosing `}`, so one
 // mistake reports once instead of cascading.
-import "../../library/core/vec.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/str.hr";
 import "../../library/core/fmt.hr";
+import "../../library/alloc/diagfmt.hr";
 import "../../harmony/lexer/token.hr";
 import "../../harmony/ast/node.hr";
 
@@ -23,7 +24,7 @@ struct Parser {
     toks: vec::Vec<token::Token>;
     pos: usize;
     nodes: &mut node::Nodes;      // borrowed: the caller owns the table
-    diags: vec::Vec<fmt::Diag>;
+    diags: vec::Vec<diagfmt::Diag>;
     path: &str;                   // source path for diagnostics
     stops: i32;                   // syntax stops reported
     panic: bool;                  // recovery mode until the next boundary
@@ -42,7 +43,7 @@ export fn make(nodes: &mut node::Nodes, toks: vec::Vec<token::Token>,
         .toks = toks,
         .pos = 0,
         .nodes = nodes,
-        .diags = vec::Vec<fmt::Diag>::make(),
+        .diags = vec::Vec<diagfmt::Diag>::make(),
         .path = path,
         .stops = 0,
         .panic = false,
@@ -127,7 +128,7 @@ export fn syntax_stop(p: &mut Parser, code: &str, title: &str, summary: &str) {
     let t = cur(&*p);
     // The loader fills in the source line once the whole module is known;
     // batch harnesses that parse a single string still get a valid envelope.
-    p.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+    p.diags.push(diagfmt::make(code, diagfmt::Severity::Stop, title, summary,
                            p.path, t.line, t.col, ""));
     p.stops += 1;
     p.panic = true;

@@ -12,8 +12,10 @@
 // `continue` keep their caller meaning even though they now sit inside the
 // expansion. The checker, CFG, and emitter use the same stamps.
 import "../../library/core/str.hr";
-import "../../library/core/vec.hr";
+import "../../library/alloc/string.hr";
+import "../../library/alloc/vec.hr";
 import "../../library/core/fmt.hr";
+import "../../library/alloc/diagfmt.hr";
 import "../../library/core/prelude.hr";
 import "../../harmony/ast/node.hr";
 import "format_literal.hr";
@@ -44,7 +46,7 @@ export struct Expander {
     program: i32;
     path: &str;
     sources: vec::Vec<Source>;
-    diags: vec::Vec<fmt::Diag>;
+    diags: vec::Vec<diagfmt::Diag>;
     macros: vec::Vec<i32>;
     next_id: i32;
 }
@@ -55,7 +57,7 @@ export fn make(nodes: node::Nodes, program: i32, path: &str) -> Expander {
         .program = program,
         .path = path,
         .sources = vec::Vec<Source>::make(),
-        .diags = vec::Vec<fmt::Diag>::make(),
+        .diags = vec::Vec<diagfmt::Diag>::make(),
         .macros = vec::Vec<i32>::make(),
         .next_id = 1,
     };
@@ -94,7 +96,7 @@ fn diag(ex: &mut Expander, code: &str, title: &str, summary: &str, at: i32) -> i
         }
         i += 1;
     }
-    ex.diags.push(fmt::make(code, fmt::Severity::Stop, title, summary,
+    ex.diags.push(diagfmt::make(code, diagfmt::Severity::Stop, title, summary,
                             file, line, col, source_for(&*ex, file)));
     return ex.diags.len() as i32 - 1;
 }
@@ -142,7 +144,7 @@ fn mark_body(ex: &mut Expander, h: i32, depth: i32, origin: i32) {
 }
 
 fn hidden_name(ex: &mut Expander, kind: &str, from: i32) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("$");
     s.push(kind);
     s.push_i64(ex.next_id as i64);
@@ -161,7 +163,7 @@ fn literal_node(ex: &Expander, h: i32) -> bool {
 }
 
 fn hidden_arg(call: i32, i: usize) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("$a");
     s.push_i64(call as i64);
     s.push("_");
@@ -170,7 +172,7 @@ fn hidden_arg(call: i32, i: usize) -> &life(static) str {
 }
 
 fn hidden_pack(call: i32, i: usize) -> &life(static) str {
-    let mut s: str::String = str::String::make();
+    let mut s: string::String = string::String::make();
     s.push("$p");
     s.push_i64(call as i64);
     s.push("_");
@@ -324,8 +326,8 @@ fn arg_bad(ex: &Expander, arg: &node::Node, kind: &str) -> bool {
     return true;
 }
 
-fn param_desc(ex: &Expander, mh: i32) -> str::String {
-    let mut s: str::String = str::String::make();
+fn param_desc(ex: &Expander, mh: i32) -> string::String {
+    let mut s: string::String = string::String::make();
     let m = node::get(&ex.nodes, mh);
     let mut i: usize = 0;
     while (i < m.kids.len()) {
@@ -341,7 +343,7 @@ fn param_desc(ex: &Expander, mh: i32) -> str::String {
 fn validate_macro(ex: &mut Expander, h: i32) {
     let n = node::get(&ex.nodes, h);
     if (find_macro(&*ex, n.sval) >= 0) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("the macro `");
         s.push(n.sval);
         s.push("` is already declared in this scope");
@@ -352,7 +354,7 @@ fn validate_macro(ex: &mut Expander, h: i32) {
     while (i < n.kids.len()) {
         let p = node::get(&ex.nodes, *n.kids.get(i));
         if ((p.ival & 1) != 0 && i + 1 != n.kids.len()) {
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("the pack `");
             s.push(p.sval);
             s.push("...` must be the last parameter");
@@ -364,7 +366,7 @@ fn validate_macro(ex: &mut Expander, h: i32) {
         while (j < i) {
             let q = node::get(&ex.nodes, *n.kids.get(j));
             if (q.sval == p.sval) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("the parameter `");
                 s.push(p.sval);
                 s.push("` is already used in this macro");
@@ -394,7 +396,7 @@ fn check_args(ex: &mut Expander, call_h: i32, mh: i32, stmt_pos: i32) -> bool {
     let argc = n.kids.len();
     let mut bad = false;
     if ((has_pack && argc < fixed) || (!has_pack && argc != fixed)) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("macro `");
         s.push(n.sval);
         s.push("` takes ");
@@ -424,7 +426,7 @@ fn check_args(ex: &mut Expander, call_h: i32, mh: i32, stmt_pos: i32) -> bool {
             let arg = node::get(&ex.nodes, arg_h);
             let spread = (arg.ival & 1) != 0;
             if (spread && (p.ival & 1) == 0) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("only a `...` pack parameter accepts a spread argument; argument ");
                 s.push_i64(i as i64 + 1);
                 s.push(" to `#");
@@ -435,7 +437,7 @@ fn check_args(ex: &mut Expander, call_h: i32, mh: i32, stmt_pos: i32) -> bool {
                 break;
             }
             if (!spread && arg_bad(&*ex, &arg, p.sfx)) {
-                let mut s: str::String = str::String::make();
+                let mut s: string::String = string::String::make();
                 s.push("argument ");
                 s.push_i64(i as i64 + 1);
                 s.push(" to `#");
@@ -460,7 +462,7 @@ fn check_args(ex: &mut Expander, call_h: i32, mh: i32, stmt_pos: i32) -> bool {
         }
     }
     if (!bad && ((m.ival & 2) == 0) && stmt_pos == 0) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("`#");
         s.push(n.sval);
         s.push("(...)` returns no value, so it cannot be used inside an expression; call it as `#");
@@ -1099,7 +1101,7 @@ fn subst_stmt(ex: &mut Expander, h: i32, env: &mut vec::Vec<Bind>, d: i32,
         if (loop_depth == 0) {
             let mut verb = "break";
             if (k == node::AST_CONTINUE) { verb = "continue"; }
-            let mut s: str::String = str::String::make();
+            let mut s: string::String = string::String::make();
             s.push("`");
             s.push(verb);
             s.push("` in a macro body has no runtime loop to exit");
@@ -1377,7 +1379,7 @@ fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
     let n = node::get(&ex.nodes, call_h);
     let base = n.mdepth;
     if (base >= MAX_DEPTH) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("macro `");
         s.push(n.sval);
         s.push("` exceeded the expansion depth limit of 64");
@@ -1397,7 +1399,7 @@ fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
         }
     }
     if (mh < 0) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("no macro named `");
         s.push(n.sval);
         s.push("` in scope");
@@ -1522,7 +1524,7 @@ fn expand_call(ex: &mut Expander, call_h: i32, stmt_pos: i32) -> i32 {
     walk_stmt(ex, body2);
 
     if (yields != 0 && !block_exits(&*ex, body2)) {
-        let mut s: str::String = str::String::make();
+        let mut s: string::String = string::String::make();
         s.push("`#");
         s.push(n.sval);
         s.push("(...)` can reach the end of its body without returning a value");

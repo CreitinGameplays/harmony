@@ -61,6 +61,8 @@ a `NAME-02` translation hint): `unsafe` `impl` `match` `trait` `pub` `use`
 | `Maybe` `Has` `Empty` `Outcome` `Good` `Bad` | prelude types |
 | `String` `Vec` `Heap` `str` | owning / borrowed types |
 | `.own()` `.or_trap()` `.clone()` `.take()` | methods |
+| `p.read_volatile()` `p.write_volatile(v)` | raw-pointer MMIO intrinsics (`unchecked`; LLVM volatile load/store) |
+| `trap::TrapCode` `trap::Location` `on_trap` | freestanding core prelude trap hook (`--freestanding`; `TRAP-01` if missing) |
 | `sizeof(T)` `heap(x)` `raw(x)` | built-in forms |
 | `abilities Name { fn sig; ... }` | v1 final-compiler declaration: an ability with required method signatures; used as a generic bound, satisfied structurally (see `harmony.md` §6.9) |
 | `fn(Params) -> Ret` | v1 final-compiler type: a structural, `copy`, pointer-sized function pointer; a declared function name coerces to it when the signature matches (see `harmony.md` §5.11) |
@@ -84,7 +86,7 @@ compiler recognizes their hook *names and shapes* (`next`, `cleanup`,
 ## Diagnostic codes (docs/harmony.md §16.10)
 
 The stable code set the checker may emit: `SYN-01..05`, `NAME-01..04`,
-`SHADOW-01`, `TYPE-01..06`, `FMT-01`, `FFI-01`, `CONST-01`, `MUT-01..03`, `INIT-01`,
+`SHADOW-01`, `TYPE-01..06`, `FMT-01`, `TRAP-01`, `ALLOC-01`, `FFI-01`, `CONST-01`, `MUT-01..03`, `INIT-01`,
 `MOVE-01..04`, `LOAN-01..03`, `LIFE-01..04`, `CASE-01..02`, `DROP-01..02`,
 `UNCK-01..05`, `UNUSED-01..02`, `DEAD-01`, `STYLE-01`. The compiler-reserved
 code is `ICE-01` (not in the spec catalogue; marks an internal invariant that

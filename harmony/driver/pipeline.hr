@@ -135,7 +135,8 @@ fn add_prelude_path(d: &mut Discovery, visited: &mut vec::Vec<str::String>,
     return 0;
 }
 
-fn discover(root: &str, freestanding: i32) -> Discovery {
+fn discover(root: &str, freestanding: i32, with_alloc: i32,
+             no_core: i32) -> Discovery {
     let mut d = Discovery {
         .ok = 0,
         .mods = vec::Vec<loader::Module>::make(),
@@ -150,6 +151,7 @@ fn discover(root: &str, freestanding: i32) -> Discovery {
         d.missing = missing.as_str();
         return d;
     }
+    if (no_core != 0) { return d; }
     // Scan the whole graph so an imported module may also call a prelude
     // macro without importing the macro module itself.
     let mut need_fmt = false;
@@ -162,8 +164,10 @@ fn discover(root: &str, freestanding: i32) -> Discovery {
             || source_has_macro_call(src, "writeln")) {
             need_fmt = true;
         }
-        if (freestanding == 0) {
+        if (freestanding == 0 || with_alloc != 0) {
             if (source_has_macro_call(src, "format")) { need_string = true; }
+        }
+        if (freestanding == 0) {
             if (source_has_macro_call(src, "print")
                 || source_has_macro_call(src, "println")
                 || source_has_macro_call(src, "eprint")
@@ -172,6 +176,13 @@ fn discover(root: &str, freestanding: i32) -> Discovery {
             }
         }
         mi += 1;
+    }
+    if (freestanding != 0) {
+        // Core prelude trap types stay in scope on bare metal.
+        if (add_prelude_path(&mut d, &mut visited, &mut missing,
+                             "library/core/trap.hr") != 0) {
+            d.ok = -1; d.missing = missing.as_str(); return d;
+        }
     }
     if (need_fmt) {
         if (add_prelude_path(&mut d, &mut visited, &mut missing,
@@ -456,6 +467,134 @@ fn compile_chunks(chunks: &vec::Vec<str::String>, output: &str,
     return rc;
 }
 
+// ---- freestanding build path ----------------------------------------------
+//
+// A freestanding binary links no libc, no hostmain, and no hosted rt.c: just
+// the generated object, rt_freestanding.c's four memory builtins (unless
+// --no-rt-mem), the user's on_trap/entry/allocator symbols. The user's entry
+// symbol (default `_start`) is the ELF entry point.
+
+fn fs_target(t: &str) -> &str {
+    if (t == "x86_64-none") { return "x86_64-unknown-none"; }
+    if (t == "aarch64-none") { return "aarch64-unknown-none"; }
+    if (t == "riscv64-none") { return "riscv64-unknown-none"; }
+    if (t == "wasm32-none") { return "wasm32-unknown-unknown"; }
+    return t;
+}
+
+fn fs_target_flag(t: &str) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    s.push("--target=");
+    s.push(fs_target(t));
+    return s.as_str();
+}
+
+fn fs_link_flag(prefix: &str, value: &str) -> &life(static) str {
+    let mut s: str::String = str::String::make();
+    s.push(prefix);
+    s.push(value);
+    return s.as_str();
+}
+
+fn fs_compile_args(obj: &str, opt: &str, target: &str) -> process::ArgList {
+    let mut a = process::args_make();
+    process::args_push(&mut a, "/usr/bin/clang");
+    process::args_push(&mut a, "-x");
+    process::args_push(&mut a, "ir");
+    process::args_push(&mut a, "-");
+    process::args_push(&mut a, "-c");
+    process::args_push(&mut a, "-o");
+    process::args_push(&mut a, obj);
+    process::args_push(&mut a, opt);
+    if (target != "") {
+        process::args_push(&mut a, fs_target_flag(target));
+    }
+    process::args_push(&mut a, "-ffreestanding");
+    process::args_push(&mut a, "-fno-stack-protector");
+    process::args_push(&mut a, "-fno-pic");
+    process::args_push(&mut a, "-Wno-override-module");
+    return a;
+}
+
+fn fs_mem_args(obj: &str, target: &str) -> process::ArgList {
+    let mut a = process::args_make();
+    process::args_push(&mut a, "/usr/bin/clang");
+    process::args_push(&mut a, "-x");
+    process::args_push(&mut a, "c");
+    process::args_push(&mut a, "library/runtime/rt_freestanding.c");
+    process::args_push(&mut a, "-c");
+    process::args_push(&mut a, "-o");
+    process::args_push(&mut a, obj);
+    process::args_push(&mut a, "-O0");
+    if (target != "") {
+        process::args_push(&mut a, fs_target_flag(target));
+    }
+    process::args_push(&mut a, "-ffreestanding");
+    process::args_push(&mut a, "-fno-builtin");
+    process::args_push(&mut a, "-fno-pic");
+    process::args_push(&mut a, "-fno-stack-protector");
+    return a;
+}
+
+fn fs_link_args(objs: &vec::Vec<str::String>, output: &str, entry: &str,
+                target: &str, linker_script: &str, link_obj: &str) -> process::ArgList {
+    let mut a = process::args_make();
+    process::args_push(&mut a, "/usr/bin/clang");
+    if (link_obj != "") {
+        process::args_push(&mut a, link_obj);
+    }
+    let mut i: usize = 0;
+    while (i < objs.len()) {
+        process::args_push(&mut a, objs.get(i).as_str());
+        i += 1;
+    }
+    process::args_push(&mut a, "-o");
+    process::args_push(&mut a, output);
+    process::args_push(&mut a, "-nostdlib");
+    process::args_push(&mut a, "-static");
+    process::args_push(&mut a, fs_link_flag("-Wl,-e,", entry));
+    if (target != "") {
+        process::args_push(&mut a, fs_target_flag(target));
+    }
+    if (linker_script != "") {
+        process::args_push(&mut a, fs_link_flag("-Wl,-T,", linker_script));
+    }
+    return a;
+}
+
+fn build_freestanding(ir: &str, output: &str, opt: &str, entry: &str,
+                      target: &str, linker_script: &str, no_rt_mem: i32,
+                      link_obj: &str) -> i32 {
+    let obj = object_path("-fs.o");
+    let log = temp_path(".clang.log", "");
+    let a = fs_compile_args(obj, opt, target);
+    let mut rc = process::spawn_with_input(&a, ir, log);
+    if (rc != 0) { print_clang_error(log); sys::unlink_if_empty(log); return rc; }
+    sys::unlink_if_empty(log);
+    let mut objs: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut o1: str::String = str::String::make();
+    o1.push(obj);
+    objs.push(o1);
+    if (no_rt_mem == 0) {
+        let mem = object_path("-fsmem.o");
+        let alog = temp_path(".clang.log", "");
+        let ma = fs_mem_args(mem, target);
+        let mrc = process::spawn_with_input(&ma, "", alog);
+        if (mrc != 0) { print_clang_error(alog); sys::unlink_if_empty(alog); return mrc; }
+        sys::unlink_if_empty(alog);
+        let mut o2: str::String = str::String::make();
+        o2.push(mem);
+        objs.push(o2);
+    }
+    let llog = temp_path("-fslink.log", "");
+    let la = fs_link_args(&objs, output, entry, target, linker_script, link_obj);
+    rc = process::spawn(&la, llog);
+    if (rc != 0) { print_clang_error(llog); }
+    sys::unlink_if_empty(llog);
+    cleanup_objects(&objs);
+    return rc;
+}
+
 // ---- native LLVM-C backend -------------------------------------------------
 //
 // The default build/run path parses the byte-identical IR text in-process,
@@ -623,13 +762,15 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
              opt_given: i32, format: i32, jobs: i32, llvmc: i32,
              strict: i32, deny_unchecked: i32, all: i32,
              ascii: i32, no_color: i32, verbose: i32,
-             freestanding: i32) -> i32 {
+             freestanding: i32, with_alloc: i32, no_core: i32,
+             no_rt_mem: i32, trap_locs: i32, entry: &str, target: &str,
+             linker_script: &str, link_obj: &str) -> i32 {
     if (input == "") {
         #eprintln("harmony: no input file");
         return process::EXIT_USAGE;
     }
     let root = loader::normalize_path(input);
-    let d = discover(root, freestanding);
+    let d = discover(root, freestanding, with_alloc, no_core);
     if (d.ok != 0) {
         // A missing *input file* remains a usage error (exit 2), matching the
         // legacy driver. A missing *import* is a structured NAME-04 stop.
@@ -681,6 +822,12 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         smi += 1;
     }
     c.deny_unchecked = deny_unchecked;
+    c.freestanding = freestanding;
+    c.with_alloc = with_alloc;
+    c.no_core = no_core;
+    c.track_locs = trap_locs;
+    c.entry = entry;
+    c.target = target;
     check::check_program(&mut c, loaded.program);
     if (diagnostics::stop_count(&c.diags) != 0) {
         render_diags(&c.diags, format, all, ascii, no_color);
@@ -760,6 +907,17 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
     }
 
     let mut rc: i32 = 0;
+    if (freestanding != 0 || no_core != 0) {
+        let full = emit::emit_module(&mut c, loaded.program, jobs);
+        rc = build_freestanding(full, binary, opt, entry, target,
+                                linker_script, no_rt_mem, link_obj);
+        if (rc != 0) { return process::EXIT_STOP; }
+        if (verbose != 0) { #eprintln("harmony: wrote {}", binary); }
+        if (cmd == 0) { return process::EXIT_OK; }
+        let run_rc = run_binary(binary);
+        if (output == "") { sys::unlink(binary); }
+        return run_rc;
+    }
     if (llvmc != 0) {
         let chunks = emit::emit_module_chunks(&mut c, loaded.program, jobs);
         if (chunks.len() > 1) {

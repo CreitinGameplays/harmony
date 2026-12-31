@@ -842,6 +842,13 @@ and (c) treat the latest compiler release as the next seed.
       byte-identical golden output, `NAME-02` hints for legacy bare calls, and
       removal of compiler/runtime formatting special cases are complete.
       `docs/format-macros-plan.md` records the cutover and seed pin.
+- [x] Bare-metal build modes (`--freestanding`, `--with-alloc`, `--no-core`,
+      `--no-rt-mem`), `on_trap`/`trap::TrapCode`/`trap::Location`, exact
+      freestanding allocator hooks, volatile raw-pointer intrinsics,
+      `--target`/`--entry`/`--linker-script`/`--trap-locs`, `rt_freestanding.c`,
+      and a working x86-64 VGA/serial kernel test under `tests/kernel-x86_64/`.
+      `docs/freestanding.md` documents the implemented surface; `chord.toml`
+      and `.hlib` packaging remain future work in `docs/chord.md`.
 - [x] `String`/`.own()`, `Vec`, `Heap`, `Maybe`/`Has`/`Empty`,
       `Outcome`/`Good`/`Bad` and `str` slices with char-boundary traps are
       present as lang items plus `library/core/{str,vec,mem}.hr` and the

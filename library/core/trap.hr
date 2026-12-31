@@ -1,0 +1,47 @@
+// library/core/trap.hr — the freestanding trap hook contract.
+//
+// Bounds, overflow, div-by-zero, and shift checks stay active on bare metal.
+// Instead of the hosted runtime's stderr printer, a freestanding program
+// defines `on_trap(code: trap::TrapCode, loc: trap::Location) -> never`
+// (missing it is a TRAP-01 stop). The compiler preloads this module in
+// freestanding mode, so `trap::TrapCode` and `trap::Location` are in scope.
+export copy enum TrapCode {
+    Index,
+    Slice,
+    Overflow,
+    Div0,
+    Shift,
+    Oom,
+    Stack,
+    Assert,
+    Expect,
+    User,
+    Unreachable,
+}
+
+methods TrapCode {
+    export fn name(&self) -> &str {
+        switch (*self) {
+            case Index:       { return "T-INDEX"; }
+            case Slice:       { return "T-SLICE"; }
+            case Overflow:    { return "T-OVERFLOW"; }
+            case Div0:        { return "T-DIV0"; }
+            case Shift:       { return "T-SHIFT"; }
+            case Oom:         { return "T-OOM"; }
+            case Stack:       { return "T-STACK"; }
+            case Assert:      { return "T-ASSERT"; }
+            case Expect:      { return "T-EXPECT"; }
+            case User:        { return "T-USER"; }
+            case Unreachable: { return "T-UNREACHABLE"; }
+        }
+        return "T-?";
+    }
+}
+
+// Where a trap happened. `file` is empty when `--trap-locs=minimal` or
+// `none`; `line`/`col` are zero when `--trap-locs=none`.
+export copy struct Location {
+    file: &str;
+    line: u32;
+    col: u32;
+}

@@ -11,6 +11,16 @@ the `.harmony` (or `.hr`) extension.
 The design lives in [`docs/harmony.md`](docs/harmony.md). This repository is a
 working compiler for it.
 
+<!-- os support table -->
+## OS/Arch Support
+
+Linux x86-64: (✅) Yes; \
+Linux ARM64: (❌) Not yet; \
+MacOS x86-64: (❌) Not yet; \
+MacOS ARM64: (❌) Not yet; \
+Windows x86-64: (❌) Not yet; \
+Windows ARM64: (❌) Not yet;
+
 ## Versioning
 
 [Semantic Versioning 2.0.0](https://semver.org/), with **rolling support
@@ -59,6 +69,7 @@ Also install (for fuzzing tests): https://github.com/google/honggfuzz
 | `docs/c2x-seed.md` | The retired stage-0 compiler (x86_64 assembly); archived with the legacy tree. |
 | `docs/keywords.md` | Keyword / builtin reference. |
 | `docs/chord.md` | Planned `chord` package manager, `.hlib` format and toolchain layout (design only). |
+| `docs/freestanding.md` | Bare-metal build modes, trap/allocator hooks and the x86-64 kernel test. |
 | `bootstrap/seed/` | Checksum and provenance for the stage-0 seed; the binary is downloaded from a release. |
 | `library/runtime/` | The freestanding runtime the compiler links in. |
 | `harmony/` | The self-hosted compiler (`*.hr`); phase plan in `roadmap/harmony`. |

@@ -17,7 +17,9 @@ the deferred C backend are outside this migration.
 
 Hosted builds expose all seven in the implicit prelude. Freestanding builds
 (`--freestanding`) expose only `#write` and `#writeln`; formatter helpers
-reached from these macros must not depend on allocation or OS I/O. The
+reached from these macros must not depend on allocation or OS I/O. Adding
+`--with-alloc` with custom allocator hooks re-enables `#format` in
+freestanding mode. The
 compiler discovers the macro modules by scanning for unqualified prelude
 spellings, merges them under their normal module namespaces, and resolves
 unqualified calls to those qualified macros only when no user macro of the
@@ -147,7 +149,8 @@ or argument trap cannot leave a partially emitted outer message. A
 side-effecting sink operand is proven to be evaluated once even with
 `#writeln`. The prelude tests cover hosted no-import spellings and the
 `--freestanding` subset (`format-macro-prelude.harmony`,
-`format-macro-freestanding.harmony`, `format-macro-ownership.harmony`,
+`tests/harmony/freestanding/prelude_write.harmony` (moved from the old
+`format-macro-freestanding.harmony` fixture), `format-macro-ownership.harmony`,
 `format-macro-nested-trap.harmony`, and the freestanding error fixtures). Run
 `make test`, `make test-fuzz2`, and `make qualify-seed` serially; compare
 repeated LLVM output and confirm no `lc_put_*` references remain after

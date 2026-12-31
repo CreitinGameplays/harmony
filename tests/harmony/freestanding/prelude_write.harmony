@@ -1,4 +1,3 @@
-// EXPECT: 0
 // FLAGS: --freestanding
 // Freestanding prelude exposes only the sink macros and needs no alloc/std.
 struct Sink {
@@ -31,6 +30,10 @@ fn equals(s: &Sink, want: &str) -> bool {
         i += 1;
     }
     return true;
+}
+
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    while (true) { }
 }
 
 fn main() -> i32 {

@@ -95,6 +95,8 @@ test: harmony
 	bash tests/harmony/checker.sh
 	bash tests/harmony/error-handling.sh
 	bash tests/harmony/codegen.sh
+	bash tests/harmony/freestanding.sh
+	bash tests/kernel-x86_64/run.sh
 	bash tests/harmony/scale.sh
 	bash tests/harmony/determinism.sh
 	# determinism.sh runs `make clean`; rebuild before the remaining suites.

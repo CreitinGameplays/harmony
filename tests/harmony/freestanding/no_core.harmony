@@ -1,0 +1,7 @@
+// WANT: NAME-01
+// FLAGS: --no-core
+// With no implicit prelude, core prelude enums are not in scope.
+fn main() -> i32 {
+    let m: Maybe<i32> = Empty;
+    return 0;
+}

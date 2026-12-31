@@ -1,0 +1,10 @@
+// FLAGS: --freestanding
+// Bare-metal entry/hook: user supplies `_start` and `on_trap`; no libc or
+// hostmain is linked.
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    while (true) { }
+}
+
+export extern "C" fn _start() -> never {
+    while (true) { }
+}

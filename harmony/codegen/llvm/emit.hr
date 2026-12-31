@@ -72,6 +72,214 @@ fn emit_string_def(e: &mut context::Emitter, i: i32) {
 
 // ---- declarations ----------------------------------------------------------
 
+// Emits one source-path string used by freestanding Location values.
+fn emit_fs_path_global(e: &mut context::Emitter, idx: usize, path: &str) {
+    context::out(e, "@.hfile.");
+    context::out_i64(e, idx as i64);
+    context::out(e, " = private unnamed_addr constant [");
+    context::out_i64(e, path.len() as i64 + 1);
+    context::out(e, " x i8] c\"");
+    let b = path.as_bytes();
+    let mut i: usize = 0;
+    while (i < b.len()) {
+        context::out(e, "\\");
+        context::out(e, hex_digit(b[i] as i32));
+        i += 1;
+    }
+    context::out(e, "\\00\", align 1\n");
+}
+
+// Freestanding trap/allocator bridge. The compiler still emits calls to the
+// same lc_* hooks, but none of the hosted runtime is linked: this module
+// defines the hooks in LLVM IR, forwards traps to the user's `on_trap`, and
+// forwards allocation to the user's `harmony_alloc`/`harmony_dealloc` when
+// `--with-alloc` is enabled. Only rt_freestanding.c's four memory builtins are
+// linked beside it.
+fn fs_has_fn(e: &context::Emitter, name: &str) -> bool {
+    let mut i: usize = 0;
+    while (i < e.c.fns.len()) {
+        let fh = *e.c.fns.get(i);
+        if (node::get(&e.c.nodes, fh).sval == name) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn emit_fs_runtime(e: &mut context::Emitter) {
+    let mut nfiles: usize = e.c.sources.len();
+    if (nfiles == 0) { nfiles = 1; }
+    let full_locs = e.c.track_locs == 0;
+    let no_locs = e.c.track_locs == 2;
+    if (full_locs) {
+        let mut i: usize = 0;
+        while (i < e.c.sources.len()) {
+            emit_fs_path_global(e, i, e.c.sources.get(i).path);
+            i += 1;
+        }
+        if (e.c.sources.len() == 0) { emit_fs_path_global(e, 0, ""); }
+        context::out(e, "@.hfile.ptrs = private unnamed_addr constant [");
+        context::out_i64(e, nfiles as i64);
+        context::out(e, " x ptr] [");
+        i = 0;
+        while (i < nfiles) {
+            if (i > 0) { context::out(e, ", "); }
+            if (i < e.c.sources.len()) {
+                context::out(e, "ptr @.hfile.");
+                context::out_i64(e, i as i64);
+            } else {
+                context::out(e, "ptr null");
+            }
+            i += 1;
+        }
+        context::out(e, "]\n");
+        context::out(e, "@.hfile.lens = private unnamed_addr constant [");
+        context::out_i64(e, nfiles as i64);
+        context::out(e, " x i64] [");
+        i = 0;
+        while (i < nfiles) {
+            if (i > 0) { context::out(e, ", "); }
+            context::out(e, "i64 ");
+            if (i < e.c.sources.len()) {
+                context::out_i64(e, e.c.sources.get(i).path.len() as i64);
+            } else {
+                context::out(e, "0");
+            }
+            i += 1;
+        }
+        context::out(e, "]\n");
+    }
+    if (!fs_has_fn(&*e, "on_trap")) {
+        context::out(e, "declare void @harmony__on_trap(ptr, ptr)\n");
+    }
+    if (e.c.with_alloc != 0) {
+        if (!fs_has_fn(&*e, "harmony_alloc")) {
+            context::out(e, "declare ptr @harmony__harmony_alloc(i64, i64)\n");
+        }
+        if (!fs_has_fn(&*e, "harmony_dealloc")) {
+            context::out(e, "declare void @harmony__harmony_dealloc(ptr, i64, i64)\n");
+        }
+    }
+    // lc_trap(code, line, col, detail, file)
+    context::out(e, "define void @lc_trap(i64 %code, i64 %line, i64 %col, i64 %detail, i64 %file) {\nentry:\n");
+    context::out(e, "  %tc = alloca [16 x i8], align 8\n");
+    context::out(e, "  %loc = alloca [24 x i8], align 8\n");
+    context::out(e, "  %tag64 = add i64 %code, -1\n");
+    context::out(e, "  %tag32 = trunc i64 %tag64 to i32\n");
+    context::out(e, "  store i32 %tag32, ptr %tc, align 8\n");
+    context::out(e, "  %tz = getelementptr inbounds i8, ptr %tc, i64 4\n");
+    context::out(e, "  store i32 0, ptr %tz, align 4\n");
+    context::out(e, "  %tz2 = getelementptr inbounds i8, ptr %tc, i64 8\n");
+    context::out(e, "  store i64 0, ptr %tz2, align 8\n");
+    if (full_locs) {
+        context::out(e, "  %fin = icmp sge i64 %file, 0\n");
+        context::out(e, "  %flt = icmp slt i64 %file, ");
+        context::out_i64(e, nfiles as i64);
+        context::out(e, "\n");
+        context::out(e, "  %fok = and i1 %fin, %flt\n");
+        context::out(e, "  %fsafe = select i1 %fok, i64 %file, i64 0\n");
+        context::out(e, "  %fpp = getelementptr inbounds [");
+        context::out_i64(e, nfiles as i64);
+        context::out(e, " x ptr], ptr @.hfile.ptrs, i64 0, i64 %fsafe\n");
+        context::out(e, "  %fp0 = load ptr, ptr %fpp\n");
+        context::out(e, "  %flp = getelementptr inbounds [");
+        context::out_i64(e, nfiles as i64);
+        context::out(e, " x i64], ptr @.hfile.lens, i64 0, i64 %fsafe\n");
+        context::out(e, "  %flen0 = load i64, ptr %flp\n");
+        context::out(e, "  %fptr = select i1 %fok, ptr %fp0, ptr null\n");
+        context::out(e, "  %flen = select i1 %fok, i64 %flen0, i64 0\n");
+        context::out(e, "  store ptr %fptr, ptr %loc, align 8\n");
+        context::out(e, "  %flp2 = getelementptr inbounds i8, ptr %loc, i64 8\n");
+        context::out(e, "  store i64 %flen, ptr %flp2, align 8\n");
+    } else {
+        context::out(e, "  store ptr null, ptr %loc, align 8\n");
+        context::out(e, "  %flp2 = getelementptr inbounds i8, ptr %loc, i64 8\n");
+        context::out(e, "  store i64 0, ptr %flp2, align 8\n");
+    }
+    context::out(e, "  %lp = getelementptr inbounds i8, ptr %loc, i64 16\n");
+    context::out(e, "  %cp = getelementptr inbounds i8, ptr %loc, i64 20\n");
+    if (no_locs) {
+        context::out(e, "  store i32 0, ptr %lp, align 4\n");
+        context::out(e, "  store i32 0, ptr %cp, align 4\n");
+    } else {
+        context::out(e, "  %line32 = trunc i64 %line to i32\n");
+        context::out(e, "  %col32 = trunc i64 %col to i32\n");
+        context::out(e, "  store i32 %line32, ptr %lp, align 4\n");
+        context::out(e, "  store i32 %col32, ptr %cp, align 4\n");
+    }
+    context::out(e, "  call void @harmony__on_trap(ptr %tc, ptr %loc)\n");
+    context::out(e, "  unreachable\n}\n");
+    // lc_check_index
+    context::out(e, "define void @lc_check_index(i64 %i, i64 %n, i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  %lo = icmp slt i64 %i, 0\n  %hi = icmp sge i64 %i, %n\n  %bad = or i1 %lo, %hi\n");
+    context::out(e, "  br i1 %bad, label %trap, label %ok\n");
+    context::out(e, "trap:\n  call void @lc_trap(i64 1, i64 %line, i64 %col, i64 %i, i64 %file)\n  unreachable\n");
+    context::out(e, "ok:\n  ret void\n}\n");
+    // lc_check_nd
+    context::out(e, "define void @lc_check_nd(i64 %i, i64 %n, i64 %axis, i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  %lo = icmp slt i64 %i, 0\n  %hi = icmp sge i64 %i, %n\n  %bad = or i1 %lo, %hi\n");
+    context::out(e, "  br i1 %bad, label %trap, label %ok\n");
+    context::out(e, "trap:\n  call void @lc_trap(i64 1, i64 %line, i64 %col, i64 %axis, i64 %file)\n  unreachable\n");
+    context::out(e, "ok:\n  ret void\n}\n");
+    // lc_check_slice
+    context::out(e, "define void @lc_check_slice(i64 %lo, i64 %hi, i64 %len, i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  %a = icmp slt i64 %lo, 0\n  %b = icmp slt i64 %hi, %lo\n  %c = icmp sgt i64 %hi, %len\n");
+    context::out(e, "  %ab = or i1 %a, %b\n  %bad = or i1 %ab, %c\n");
+    context::out(e, "  br i1 %bad, label %trap, label %ok\n");
+    context::out(e, "trap:\n  call void @lc_trap(i64 2, i64 %line, i64 %col, i64 %lo, i64 %file)\n  unreachable\n");
+    context::out(e, "ok:\n  ret void\n}\n");
+    // lc_check_boundary
+    context::out(e, "define void @lc_check_boundary(ptr %ptr, i64 %len, i64 %idx, i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  %a = icmp slt i64 %idx, 0\n  %b = icmp sgt i64 %idx, %len\n  %bad = or i1 %a, %b\n");
+    context::out(e, "  br i1 %bad, label %trap, label %cont\n");
+    context::out(e, "cont:\n  %atend = icmp eq i64 %idx, %len\n  br i1 %atend, label %ok, label %check\n");
+    context::out(e, "check:\n  %bp = getelementptr inbounds i8, ptr %ptr, i64 %idx\n  %byte = load i8, ptr %bp\n");
+    context::out(e, "  %masked = and i8 %byte, -64\n  %contbyte = icmp eq i8 %masked, -128\n");
+    context::out(e, "  br i1 %contbyte, label %trap, label %ok\n");
+    context::out(e, "trap:\n  call void @lc_trap(i64 2, i64 %line, i64 %col, i64 %idx, i64 %file)\n  unreachable\n");
+    context::out(e, "ok:\n  ret void\n}\n");
+    // lc_trap_msg
+    context::out(e, "define void @lc_trap_msg(ptr %p, i64 %n, i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  call void @lc_trap(i64 10, i64 %line, i64 %col, i64 0, i64 %file)\n  unreachable\n}\n");
+    // lc_assert
+    context::out(e, "define void @lc_assert(i64 %cond, ptr %p, i64 %n, i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  %ok = icmp ne i64 %cond, 0\n  br i1 %ok, label %done, label %trap\n");
+    context::out(e, "trap:\n  call void @lc_trap(i64 8, i64 %line, i64 %col, i64 0, i64 %file)\n  unreachable\n");
+    context::out(e, "done:\n  ret void\n}\n");
+    // lc_unreachable
+    context::out(e, "define void @lc_unreachable(i64 %line, i64 %col, i64 %file) {\nentry:\n");
+    context::out(e, "  call void @lc_trap(i64 11, i64 %line, i64 %col, i64 0, i64 %file)\n  unreachable\n}\n");
+    // lc_exit: no host process to exit; report a user trap and halt.
+    context::out(e, "define void @lc_exit(i64 %code) {\nentry:\n");
+    context::out(e, "  call void @lc_trap(i64 10, i64 0, i64 0, i64 %code, i64 0)\n  unreachable\n}\n");
+    // lc_slice_eq
+    context::out(e, "define i64 @lc_slice_eq(ptr %a, i64 %al, ptr %b, i64 %bl) {\nentry:\n");
+    context::out(e, "  %eqlen = icmp eq i64 %al, %bl\n  br i1 %eqlen, label %loop, label %no\n");
+    context::out(e, "loop:\n  %i = phi i64 [0, %entry], [%inext, %cont]\n");
+    context::out(e, "  %done = icmp sge i64 %i, %al\n  br i1 %done, label %yes, label %body\n");
+    context::out(e, "body:\n  %ap = getelementptr inbounds i8, ptr %a, i64 %i\n  %bp = getelementptr inbounds i8, ptr %b, i64 %i\n");
+    context::out(e, "  %av = load i8, ptr %ap\n  %bv = load i8, ptr %bp\n  %ne = icmp ne i8 %av, %bv\n");
+    context::out(e, "  br i1 %ne, label %no, label %cont\n");
+    context::out(e, "cont:\n  %inext = add i64 %i, 1\n  br label %loop\n");
+    context::out(e, "yes:\n  ret i64 1\nno:\n  ret i64 0\n}\n");
+    // lc_alloc / lc_dealloc
+    if (e.c.with_alloc != 0) {
+        context::out(e, "define ptr @lc_alloc(i64 %n) {\nentry:\n");
+        context::out(e, "  %p = call ptr @harmony__harmony_alloc(i64 %n, i64 8)\n");
+        context::out(e, "  %null = icmp eq ptr %p, null\n  br i1 %null, label %oom, label %ok\n");
+        context::out(e, "oom:\n  call void @lc_trap(i64 6, i64 0, i64 0, i64 %n, i64 0)\n  unreachable\n");
+        context::out(e, "ok:\n  ret ptr %p\n}\n");
+        context::out(e, "define void @lc_dealloc(ptr %p, i64 %n) {\nentry:\n");
+        context::out(e, "  call void @harmony__harmony_dealloc(ptr %p, i64 %n, i64 8)\n  ret void\n}\n");
+    } else {
+        context::out(e, "define ptr @lc_alloc(i64 %n) {\nentry:\n");
+        context::out(e, "  call void @lc_trap(i64 6, i64 0, i64 0, i64 %n, i64 0)\n  unreachable\n}\n");
+        context::out(e, "define void @lc_dealloc(ptr %p, i64 %n) {\nentry:\n  ret void\n}\n");
+    }
+    context::out(e, "define void @lc_set_fd(i64 %fd) {\nentry:\n  ret void\n}\n");
+    context::out(e, "define void @lc_flush() {\nentry:\n  ret void\n}\n");
+    context::out(e, "define ptr @lc_args() {\nentry:\n  ret ptr null\n}\n\n");
+}
+
 fn is_predeclared(name: &str) -> bool {
     return name == "lc_trap" || name == "lc_check_index" || name == "lc_check_nd"
         || name == "lc_check_slice" || name == "lc_check_boundary"
@@ -312,7 +520,10 @@ fn emit_prelude(c: &mut check::Checker, program: i32) -> &str {
     let p = node::get(&e.c.nodes, program);
     collect_strings(&mut e, program);
     context::out(&mut e, "; harmony module — generated by harmony-base\n");
-    context::out(&mut e, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
+    context::out(&mut e, "target triple = \"");
+    if (e.c.target != "") { context::out(&mut e, e.c.target); }
+    else { context::out(&mut e, "x86_64-pc-linux-gnu"); }
+    context::out(&mut e, "\"\n\n");
     context::out(&mut e, "%slice = type { ptr, i64 }\n\n");
     // N-D view layouts, one named struct per rank actually used, in type-id
     // order so the bytes are deterministic: { ptr, dims[R], strides[R] }.
@@ -346,21 +557,25 @@ fn emit_prelude(c: &mut check::Checker, program: i32) -> &str {
         vk += 1;
     }
     if (vr.len() > 0) { context::out(&mut e, "\n"); }
-    context::out(&mut e, "declare void @lc_trap(i64, i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_check_index(i64, i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_check_nd(i64, i64, i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_check_slice(i64, i64, i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_check_boundary(ptr, i64, i64, i64, i64)\n");
-    context::out(&mut e, "declare i64 @lc_slice_eq(ptr, i64, ptr, i64)\n");
-    context::out(&mut e, "declare ptr @lc_alloc(i64)\n");
-    context::out(&mut e, "declare void @lc_dealloc(ptr, i64)\n");
-    context::out(&mut e, "declare void @lc_set_fd(i64)\n");
-    context::out(&mut e, "declare void @lc_flush()\n");
-    context::out(&mut e, "declare void @lc_trap_msg(ptr, i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_assert(i64, ptr, i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_unreachable(i64, i64)\n");
-    context::out(&mut e, "declare void @lc_exit(i64)\n");
-    context::out(&mut e, "declare ptr @lc_args()\n\n");
+    if (e.c.freestanding != 0) {
+        emit_fs_runtime(&mut e);
+    } else {
+        context::out(&mut e, "declare void @lc_trap(i64, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_check_index(i64, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_check_nd(i64, i64, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_check_slice(i64, i64, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_check_boundary(ptr, i64, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare i64 @lc_slice_eq(ptr, i64, ptr, i64)\n");
+        context::out(&mut e, "declare ptr @lc_alloc(i64)\n");
+        context::out(&mut e, "declare void @lc_dealloc(ptr, i64)\n");
+        context::out(&mut e, "declare void @lc_set_fd(i64)\n");
+        context::out(&mut e, "declare void @lc_flush()\n");
+        context::out(&mut e, "declare void @lc_trap_msg(ptr, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_assert(i64, ptr, i64, i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_unreachable(i64, i64, i64)\n");
+        context::out(&mut e, "declare void @lc_exit(i64)\n");
+        context::out(&mut e, "declare ptr @lc_args()\n\n");
+    }
     // Only modules that import the driver's sys shim declare this hook; adding
     // it unconditionally would change the byte-identical IR of every program.
     let mut k: usize = 0;

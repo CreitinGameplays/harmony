@@ -591,8 +591,9 @@ export fn parse_methods(p: &mut pctx::Parser) -> i32 {
     return h;
 }
 
-// extern STRING fn name(params) [-> type] ";"
-export fn parse_extern(p: &mut pctx::Parser) -> i32 {
+// extern STRING fn name(params) [-> type] ( ";" | "{" body "}" )
+// The braced form is a C-ABI definition: `export extern "C" fn _start() -> never { ... }`.
+export fn parse_extern(p: &mut pctx::Parser, is_export: i64) -> i32 {
     let start = pctx::cur(&*p).start;
     pctx::advance(p);   // extern
     // The ABI is part of the declaration, never implicit (§6.8).
@@ -614,16 +615,16 @@ export fn parse_extern(p: &mut pctx::Parser) -> i32 {
                          "`extern \"C\" fn name(params) -> type;`");
         return -1;
     }
-    let h = pctx::node_at(p, node::AST_EXTERN_FN, start);
-    node::set_sval(p.nodes, h, pctx::cur_word(p));
-    node::set_abi(p.nodes, h, abi);
-    // harmony-base records the ABI string's byte offset in `ival` (the dump
-    // prints it as `#N` and diagnostics point at it).
-    node::set_ival(p.nodes, h, abi_start as i64);
+    let name = pctx::cur_word(p);
     pctx::advance(p);
     if (!pctx::expect(p, token::TokKind::LParen, "add `(` for the parameters")) {
         return -1;
     }
+    // Parse the signature into a function-shaped node; decide declaration vs
+    // definition after the return type.
+    let h = pctx::node_at(p, node::AST_FN, start);
+    node::set_sval(p.nodes, h, name);
+    node::set_abi(p.nodes, h, abi);
     if (!parse_params(p, h)) { return -1; }
     if (pctx::at(&*p, token::TokKind::Arrow)) {
         pctx::advance(p);
@@ -631,6 +632,18 @@ export fn parse_extern(p: &mut pctx::Parser) -> i32 {
         if (t < 0) { return -1; }
         node::set_a(p.nodes, h, t);
     }
+    if (pctx::at(&*p, token::TokKind::LBrace)) {
+        let body = stmt::parse_block(p);
+        if (body < 0) { return -1; }
+        node::set_b(p.nodes, h, body);
+        if (is_export != 0) { node::set_ival(p.nodes, h, 2); }
+        pctx::end_at(p, h, pctx::prev(&*p).end);
+        return h;
+    }
+    let mut hn = node::get(&*p.nodes, h);
+    hn.kind = node::AST_EXTERN_FN;
+    hn.ival = abi_start as i64;
+    node::put(p.nodes, h, hn);
     if (!pctx::expect_semi(p)) { return -1; }
     pctx::end_at(p, h, pctx::prev(&*p).end);
     return h;
@@ -741,7 +754,7 @@ fn parse_item(p: &mut pctx::Parser, is_export: i64) -> i32 {
         return parse_abilities(p, is_export, start);
     }
     if (pctx::at_kw(&*p, "methods")) { return parse_methods(p); }
-    if (pctx::at_kw(&*p, "extern")) { return parse_extern(p); }
+    if (pctx::at_kw(&*p, "extern")) { return parse_extern(p, is_export); }
 
     // A foreign `trait` block gets the documented NAME-02 translation hint
     // instead of a bare syntax stop (§16.11, §20.4).

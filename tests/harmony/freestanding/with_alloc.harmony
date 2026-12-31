@@ -1,0 +1,17 @@
+// FLAGS: --freestanding --with-alloc
+// A freestanding heap works once the user supplies the two allocator hooks.
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    while (true) { }
+}
+
+export fn harmony_alloc(size: usize, align: usize) -> raw mut u8 {
+    return Raw::null<u8>() as raw mut u8;
+}
+
+export fn harmony_dealloc(ptr: raw mut u8, size: usize, align: usize) { }
+
+fn main() -> i32 {
+    let box: Heap<i32> = heap(7);
+    let x = *box;
+    return x - 7;
+}

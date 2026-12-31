@@ -1,0 +1,7 @@
+// WANT: ALLOC-01
+// FLAGS: --freestanding
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never { while (true) { } }
+fn main() -> i32 {
+    let box: Heap<i32> = heap(7);
+    return 0;
+}

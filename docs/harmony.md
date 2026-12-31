@@ -2151,6 +2151,8 @@ SEE    Language guide § Ownership and moves
 | `ABLT-01` | stop | ability not satisfied | a `T: Drawable` argument whose type lacks `area` | add the required methods to the type |
 | `ABLT-02` | stop | unknown or duplicate ability | `<T: Nope>` or two `abilities Nope` blocks | declare the ability once, or fix the name |
 | `FMT-01` | stop | format string or spec mismatch | `#println("{} {}", x)` | match arguments and specs to `{}` |
+| `TRAP-01` | stop | freestanding `on_trap` missing/malformed | bare-metal binary with no hook | define `on_trap(code: trap::TrapCode, loc: trap::Location) -> never` |
+| `ALLOC-01` | stop | allocation without an allocator | `heap(x)` in pure freestanding | use `--with-alloc` and provide `harmony_alloc`/`harmony_dealloc` |
 | `FFI-01` | stop | unknown ABI | `extern "Win64" fn ...` | use the C ABI: `extern "C" fn ...` |
 | `CONST-01` | stop | not a compile-time constant | `const A: i32 = compute();` | use a literal, another constant, or a `let` |
 | `FLOW-01` | stop | `else` clause falls through | `let x = f() else (e) { };` | end every path with `return`/`break`/`continue`/`trap(...)`/`exit(...)` |
@@ -2870,7 +2872,13 @@ flags:  --format=pretty|line|json   --all   --strict   --deny-unchecked
         -O0 -O1 -O2 -O3 -Os -Oz -Og -Ofast   optimization level (-O2 default)
         -j<N>  --jobs=<N>  --sequential   parallel LLVM workers (default: CPUs)
         --backend=llvm-c|clang             native LLVM-C (default) or clang debug path
+        --freestanding  --with-alloc  --no-core  --no-rt-mem
+        --target=<triple>  --entry=<sym>  --linker-script=<file.ld>
+        --link-obj=<file.o>  --trap-locs=full|minimal|none
 ```
+
+See `docs/freestanding.md` for bare-metal modes, `on_trap`, volatile MMIO,
+and the working x86-64 VGA/serial kernel test.
 
 A separate planned binary, `chord` (`docs/chord.md`), owns dependency
 resolution, `.hlib` packages and reproducible builds, and forwards these

@@ -1,0 +1,66 @@
+// tests/kernel-x86_64/kernel.harmony — a very small bare-metal x86-64 kernel.
+//
+// It runs with no OS, no libc, no heap, and no host runtime: boot.S enters
+// long mode and calls this C-ABI `kernel_main`. The kernel writes a banner to
+// the VGA text buffer through `write_volatile`/`read_volatile`, verifies the
+// cell by reading it back, prints status to COM1 serial (native.c), and halts.
+extern "C" fn serial_init();
+extern "C" fn serial_putc(c: u8);
+extern "C" fn cpu_halt() -> never;
+
+fn serial_print(text: &str) {
+    let b = text.as_bytes();
+    let mut i: usize = 0;
+    unchecked("COM1 was initialised and the string bytes are live") {
+        while (i < b.len()) {
+            serial_putc(b[i]);
+            i += 1;
+        }
+    }
+}
+
+fn write_vga_banner() {
+    let mut vga: raw mut u16 = Raw::null<u16>();
+    unchecked("VGA text memory is identity-mapped at physical 0xB8000") {
+        vga = 0xB8000 as raw mut u16;
+    }
+    let text = "Harmony x86-64 kernel: VGA OK";
+    let b = text.as_bytes();
+    let mut i: usize = 0;
+    while (i < b.len()) {
+        let cell: u16 = 0x0F00u16 | (b[i] as u16);
+        unchecked("VGA cells are live MMIO registers") {
+            vga.plus(i).write_volatile(cell);
+        }
+        i += 1;
+    }
+    let mut first: u16 = 0;
+    unchecked("VGA cell is a live MMIO register") {
+        first = vga.read_volatile();
+    }
+    if (first == (0x0F00u16 | (72u16))) {
+        serial_print("vga ok\n");
+    } else {
+        serial_print("vga fail\n");
+    }
+}
+
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    serial_print("TRAP\n");
+    unchecked("the kernel panics here; stop the CPU") {
+        cpu_halt();
+    }
+    while (true) { }
+}
+
+export extern "C" fn kernel_main() -> never {
+    unchecked("COM1 initialisation writes I/O ports") {
+        serial_init();
+    }
+    serial_print("serial ok\n");
+    write_vga_banner();
+    unchecked("kernel finished its test and halts the CPU") {
+        cpu_halt();
+    }
+    while (true) { }
+}

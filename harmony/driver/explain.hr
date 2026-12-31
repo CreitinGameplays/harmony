@@ -656,6 +656,26 @@ fn style01() {
          "16.10 Code catalogue");
 }
 
+fn trap01() {
+    page("TRAP-01",
+         "A freestanding program has no `on_trap` hook, or its signature\n       is wrong.",
+         "Bare-metal trap checks stay active, so the program must supply\n       the function that handles a trap instead of a hosted runtime.",
+         "fn main() { return 0; }",
+         "fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never { ... }",
+         "Freestanding traps call `on_trap`; return `never` and halt or reset.",
+         "19.8.4, freestanding.md");
+}
+
+fn alloc01() {
+    page("ALLOC-01",
+         "Allocation was used without an allocator, or a freestanding\n       allocator hook is missing.",
+         "Pure freestanding has no OS heap. Allocation must be opted into\n       explicitly with user-provided hooks.",
+         "let box: Heap<i32> = heap(7);",
+         "pass --with-alloc and define harmony_alloc / harmony_dealloc",
+         "`#format` also needs `--with-alloc`; `#write`/`#writeln` do not.",
+         "12.2, 19.8.4, freestanding.md");
+}
+
 fn ret01() {
     page("RET-01",
          "A function with a non-unit return type has a path with no\n       return value.",
@@ -727,6 +747,8 @@ export fn run(code: &str) -> i32 {
     if (code == "UNUSED-02") { unused02(); return 0; }
     if (code == "DEAD-01") { dead01(); return 0; }
     if (code == "STYLE-01") { style01(); return 0; }
+    if (code == "TRAP-01") { trap01(); return 0; }
+    if (code == "ALLOC-01") { alloc01(); return 0; }
     if (code == "RET-01") { ret01(); return 0; }
     return -1;
 }

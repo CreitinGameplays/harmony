@@ -119,11 +119,13 @@ fn emit_trap(e: &mut context::Emitter, code: i32, at: i32, detail: &str) {
     context::out(e, "  call void @lc_trap(i64 ");
     context::out_i64(e, code as i64);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.file as i64);
+    context::out_i64(e, n.line as i64);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.start as i64);
+    context::out_i64(e, n.col as i64);
     context::out(e, ", i64 ");
     if (detail == "") { context::out(e, "0"); } else { context::out(e, detail); }
+    context::out(e, ", i64 ");
+    context::out_i64(e, n.file as i64);
     context::out(e, ")\n  unreachable\n");
     e.terminated = saved;
 }
@@ -1294,9 +1296,11 @@ fn bounds_check_n(e: &mut context::Emitter, idx: &str, len: &str, at: i32) {
     context::out(e, ", i64 ");
     context::out(e, len);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.file as i64);
+    context::out_i64(e, n.line as i64);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.start as i64);
+    context::out_i64(e, n.col as i64);
+    context::out(e, ", i64 ");
+    context::out_i64(e, n.file as i64);
     context::out(e, ")\n");
 }
 
@@ -1312,9 +1316,11 @@ fn nd_bounds_check(e: &mut context::Emitter, idx: &str, len: &str,
     context::out(e, ", i64 ");
     context::out(e, axis);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.file as i64);
+    context::out_i64(e, n.line as i64);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.start as i64);
+    context::out_i64(e, n.col as i64);
+    context::out(e, ", i64 ");
+    context::out_i64(e, n.file as i64);
     context::out(e, ")\n");
 }
 
@@ -1705,9 +1711,11 @@ fn slice_pair(e: &mut context::Emitter, h: i32) -> &str {
     context::out(e, ", i64 ");
     context::out(e, len);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.file as i64);
+    context::out_i64(e, n.line as i64);
     context::out(e, ", i64 ");
-    context::out_i64(e, n.start as i64);
+    context::out_i64(e, n.col as i64);
+    context::out(e, ", i64 ");
+    context::out_i64(e, n.file as i64);
     context::out(e, ")\n");
     if (is_str) {
         context::out(e, "  call void @lc_check_boundary(ptr ");
@@ -1717,9 +1725,11 @@ fn slice_pair(e: &mut context::Emitter, h: i32) -> &str {
         context::out(e, ", i64 ");
         context::out(e, lo);
         context::out(e, ", i64 ");
-        context::out_i64(e, n.file as i64);
+        context::out_i64(e, n.line as i64);
         context::out(e, ", i64 ");
-        context::out_i64(e, n.start as i64);
+        context::out_i64(e, n.col as i64);
+        context::out(e, ", i64 ");
+        context::out_i64(e, n.file as i64);
         context::out(e, ")\n");
         context::out(e, "  call void @lc_check_boundary(ptr ");
         context::out(e, data);
@@ -1728,9 +1738,11 @@ fn slice_pair(e: &mut context::Emitter, h: i32) -> &str {
         context::out(e, ", i64 ");
         context::out(e, hi);
         context::out(e, ", i64 ");
-        context::out_i64(e, n.file as i64);
+        context::out_i64(e, n.line as i64);
         context::out(e, ", i64 ");
-        context::out_i64(e, n.start as i64);
+        context::out_i64(e, n.col as i64);
+        context::out(e, ", i64 ");
+        context::out_i64(e, n.file as i64);
         context::out(e, ")\n");
     }
     let slot = context::new_reg(e);
@@ -2351,6 +2363,35 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
         e.expr_ty = types::TY_UNIT;
         return "0";
     }
+    if (marker == 33) {
+        let p = expr(e, callee.a);
+        let r = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, r);
+        context::out(e, " = load volatile ");
+        context::out(e, context::type_name(e, retty));
+        context::out(e, ", ptr ");
+        context::out(e, p);
+        context::nl(e);
+        e.expr_ty = retty;
+        return r;
+    }
+    if (marker == 34) {
+        let recv = node::get(&e.c.nodes, callee.a);
+        let mut et = types::elem(&e.c.types, recv.ty);
+        if (et == 0) { et = types::TY_U8; }
+        let p = expr(e, callee.a);
+        let v = expr(e, *args.get(0));
+        context::out(e, "  store volatile ");
+        context::out(e, context::type_name(e, et));
+        context::out(e, " ");
+        context::out(e, v);
+        context::out(e, ", ptr ");
+        context::out(e, p);
+        context::nl(e);
+        e.expr_ty = types::TY_UNIT;
+        return "0";
+    }
     if (marker == 6 || marker == 7) {
         let recv = node::get(&e.c.nodes, callee.a);
         let mut et = types::elem(&e.c.types, recv.ty);
@@ -2442,9 +2483,11 @@ fn builtin_trap(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &str 
     let mut full: str::String = str::String::make();
     full.push(b);
     full.push(", i64 ");
-    full.push_i64(n.file as i64);
+    full.push_i64(n.line as i64);
     full.push(", i64 ");
-    full.push_i64(n.start as i64);
+    full.push_i64(n.col as i64);
+    full.push(", i64 ");
+    full.push_i64(n.file as i64);
     call_noreturn(e, "lc_trap_msg", full.as_str());
     e.expr_ty = types::TY_NEVER;
     return "0";
@@ -2464,9 +2507,11 @@ fn builtin_assert(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &st
     }
     let n = node::get(&e.c.nodes, h);
     b.push(", i64 ");
-    b.push_i64(n.file as i64);
+    b.push_i64(n.line as i64);
     b.push(", i64 ");
-    b.push_i64(n.start as i64);
+    b.push_i64(n.col as i64);
+    b.push(", i64 ");
+    b.push_i64(n.file as i64);
     call_void(e, "lc_assert", b.as_str());
     e.expr_ty = types::TY_UNIT;
     return "0";
@@ -2476,9 +2521,11 @@ fn builtin_unreachable(e: &mut context::Emitter, h: i32) -> &str {
     let n = node::get(&e.c.nodes, h);
     let mut b: str::String = str::String::make();
     b.push("i64 ");
-    b.push_i64(n.file as i64);
+    b.push_i64(n.line as i64);
     b.push(", i64 ");
-    b.push_i64(n.start as i64);
+    b.push_i64(n.col as i64);
+    b.push(", i64 ");
+    b.push_i64(n.file as i64);
     call_noreturn(e, "lc_unreachable", b.as_str());
     e.expr_ty = types::TY_NEVER;
     return "0";

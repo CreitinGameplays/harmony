@@ -35,6 +35,14 @@ export struct Options {
     dump_ast: i32;              // --dump-ast (parse-only)
     dump_tokens: i32;           // --dump-tokens (scan-only)
     freestanding: i32;          // --freestanding: core-only prelude
+    with_alloc: i32;            // --with-alloc: allocator hooks in freestanding
+    no_core: i32;               // --no-core: no implicit prelude at all
+    no_rt_mem: i32;             // --no-rt-mem: omit rt_freestanding.c
+    trap_locs: i32;             // 0 full, 1 minimal, 2 none
+    entry: &str;                // --entry=<sym>, default "_start"
+    target: &str;               // --target=<triple>, empty = host
+    linker_script: &str;        // --linker-script=<file.ld>
+    link_obj: &str;             // --link-obj=<file.o> (until chord [native])
 }
 
 // ok: 1 = run, 0 = print usage, -1 = bad option.
@@ -62,7 +70,15 @@ fn usage() {
     #eprintln("--ascii: use ASCII glyph fallbacks for story steps");
     #eprintln("--no-color: never decorate diagnostics with ANSI colour");
     #eprintln("--all: lift the 5-stop / 10-warn display caps");
-    #eprintln("--freestanding: load only the allocation-free core prelude");
+    #eprintln("--freestanding: core-only prelude; bare-metal link (no libc/hostmain)");
+    #eprintln("--with-alloc: allow heap/alloc in freestanding (harmony_alloc/dealloc hooks)");
+    #eprintln("--no-core: no implicit prelude (boot stubs writing core themselves)");
+    #eprintln("--no-rt-mem: do not link the four freestanding memory builtins");
+    #eprintln("--target=<triple>: cross target (x86_64-none, aarch64-none, ...)");
+    #eprintln("--entry=<sym>: freestanding entry symbol (default _start)");
+    #eprintln("--linker-script=<file.ld>: pass a linker script to the link step");
+    #eprintln("--link-obj=<file.o>: extra native object for freestanding (chord [native] later)");
+    #eprintln("--trap-locs=full|minimal|none: trap location detail in freestanding");
 }
 
 fn flag_value(a: &str, flag: &str) -> &life(static) str {
@@ -120,6 +136,14 @@ export fn parse(av: &[&str]) -> ParseResult {
         .dump_ast = 0,
         .dump_tokens = 0,
         .freestanding = 0,
+        .with_alloc = 0,
+        .no_core = 0,
+        .no_rt_mem = 0,
+        .trap_locs = 0,
+        .entry = "_start",
+        .target = "",
+        .linker_script = "",
+        .link_obj = "",
     };
     if (av.len() < 2) { usage(); return ParseResult { .ok = 0, .opts = o }; }
     let mut i: usize = 1;
@@ -145,6 +169,29 @@ export fn parse(av: &[&str]) -> ParseResult {
         if (a == "--ascii") { o.ascii = 1; i += 1; continue; }
         if (a == "--no-color") { o.no_color = 1; i += 1; continue; }
         if (a == "--freestanding") { o.freestanding = 1; i += 1; continue; }
+        if (a == "--with-alloc") { o.with_alloc = 1; i += 1; continue; }
+        if (a == "--no-core") { o.no_core = 1; o.freestanding = 1; i += 1; continue; }
+        if (a == "--no-rt-mem") { o.no_rt_mem = 1; i += 1; continue; }
+        let target = flag_value(a, "--target=");
+        if (target != "") { o.target = target; i += 1; continue; }
+        let entry = flag_value(a, "--entry=");
+        if (entry != "") { o.entry = entry; i += 1; continue; }
+        let ldscript = flag_value(a, "--linker-script=");
+        if (ldscript != "") { o.linker_script = ldscript; i += 1; continue; }
+        let linkobj = flag_value(a, "--link-obj=");
+        if (linkobj != "") { o.link_obj = linkobj; i += 1; continue; }
+        let tloc = flag_value(a, "--trap-locs=");
+        if (tloc != "") {
+            if (tloc == "full") { o.trap_locs = 0; }
+            else if (tloc == "minimal") { o.trap_locs = 1; }
+            else if (tloc == "none") { o.trap_locs = 2; }
+            else {
+                #eprintln("harmony: unknown trap-locs mode: {}", tloc);
+                return ParseResult { .ok = -1, .opts = o };
+            }
+            i += 1;
+            continue;
+        }
         if (a == "--version") { o.cmd = CMD_VERSION; i += 1; continue; }
         if (a == "--dump-ast") { o.dump_ast = 1; i += 1; continue; }
         if (a == "--dump-tokens") { o.dump_tokens = 1; i += 1; continue; }

@@ -93,6 +93,14 @@ export struct Checker {
     // the two permissions while resolving/checking the inner node.
     nd_unknown_ty: i32;
     heap_depth: i32;
+    // Build modes (freestanding/no-core) and trap-location policy. The
+    // emitter reads these for trap helpers, allocator hooks, and the entry.
+    freestanding: i32;
+    with_alloc: i32;
+    no_core: i32;
+    track_locs: i32;            // 0 full, 1 minimal, 2 none
+    entry: &str;
+    target: &str;
 }
 
 export fn make(nodes: node::Nodes, path: &str) -> Checker {
@@ -135,6 +143,12 @@ export fn make(nodes: node::Nodes, path: &str) -> Checker {
         .exp_target = -1,
         .nd_unknown_ty = 0,
         .heap_depth = 0,
+        .freestanding = 0,
+        .with_alloc = 0,
+        .no_core = 0,
+        .track_locs = 0,
+        .entry = "_start",
+        .target = "",
     };
     types::reset(&mut c.types);
     return c;
@@ -1474,7 +1488,7 @@ fn register_primitives(c: &mut Checker) {
     declare(c, -1, "bool", SK_TYPE, types::TY_BOOL, 0);
     declare(c, -1, "char", SK_TYPE, types::TY_CHAR, 0);
     declare(c, -1, "str", SK_TYPE, types::TY_INVALID, 0);
-    register_prelude(c);
+    if (c.no_core == 0) { register_prelude(c); }
 }
 
 // Substitute a generic parameter name in a type AST with a concrete type.
@@ -3123,6 +3137,19 @@ fn method_call(c: &mut Checker, at: i32, recv_h: i32, recv_ty: i32,
             else { node::set_ival(&mut c.nodes, at, 7); }
             return recv_ty;
         }
+        if (name == "read_volatile" && args.len() == 0) {
+            if (c.unchecked_depth == 0) { err_needs_unchecked(c, at, "reading through a raw pointer"); }
+            node::set_ival(&mut c.nodes, at, 33);
+            return elem;
+        }
+        if (name == "write_volatile" && args.len() == 1) {
+            if (c.unchecked_depth == 0) { err_needs_unchecked(c, at, "writing through a raw pointer"); }
+            let vt = check_expr(c, *args.get(0));
+            if (!coercible(c, elem, vt)) { mismatch(c, *args.get(0), elem, vt, "`p.write_volatile` value"); }
+            stamp_lits(c, *args.get(0), elem);
+            node::set_ival(&mut c.nodes, at, 34);
+            return types::TY_UNIT;
+        }
     }
     // `get_unchecked(i)` on an array/slice.
     if (name == "get_unchecked" && args.len() == 1) {
@@ -3203,6 +3230,13 @@ fn try_enum_construct(c: &mut Checker, at: i32, full: &str,
 fn builtin_alloc(c: &mut Checker, at: i32, name: &str, targs: &vec::Vec<i32>,
                  args: &vec::Vec<i32>) -> i32 {
     let is_alloc = name == "alloc";
+    let an = node::get(&c.nodes, at);
+    if (c.freestanding != 0 && c.with_alloc == 0
+        && !str::starts_with(an.src_path, "library/")
+        && str::find(an.src_path, "/library/") < 0) {
+        add_diag(c, "ALLOC-01", "allocations need an allocator",
+                 "Pure freestanding has no heap; pass `--with-alloc` and provide `harmony_alloc`/`harmony_dealloc`.", at);
+    }
     if (is_alloc) { node::set_ival(&mut c.nodes, at, 10); }
     else { node::set_ival(&mut c.nodes, at, 11); }
     if (c.unchecked_depth == 0) {
@@ -4582,6 +4616,13 @@ fn check_raw(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
 }
 
 fn check_heap(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
+    let hn = node::get(&c.nodes, h);
+    if (c.freestanding != 0 && c.with_alloc == 0
+        && !str::starts_with(hn.src_path, "library/")
+        && str::find(hn.src_path, "/library/") < 0) {
+        add_diag(c, "ALLOC-01", "`heap` needs an allocator",
+                 "Pure freestanding has no heap; pass `--with-alloc` and provide `harmony_alloc`/`harmony_dealloc`.", h);
+    }
     c.heap_depth += 1;
     let mut t = check_expr(c, n.a);
     c.heap_depth -= 1;
@@ -6407,7 +6448,7 @@ fn register_extern(c: &mut Checker, h: i32) {
         }
         j += 1;
     }
-    if (ret != types::TY_UNIT && !ffi_ty_ok(&*c, ret)) {
+    if (ret != types::TY_UNIT && ret != types::TY_NEVER && !ffi_ty_ok(&*c, ret)) {
         add_diag(c, "TYPE-02", "not an FFI type",
                  "`return type` cannot cross the C boundary", h);
     }
@@ -6560,6 +6601,39 @@ fn register_methods(c: &mut Checker, h: i32) {
         }
         prepare_fn_sig(c, f);
         i += 1;
+    }
+}
+
+fn check_freestanding(c: &mut Checker, program: i32) {
+    if (c.freestanding == 0 || c.no_core != 0) { return; }
+    let sym = lookup(&*c, "on_trap");
+    if (sym < 0) {
+        add_diag(c, "TRAP-01", "freestanding program needs `on_trap`",
+                 "Define `fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never`.", program);
+    } else if (sym_kind(&*c, sym) != SK_FN) {
+        add_diag(c, "TRAP-01", "`on_trap` must be a function",
+                 "Define `fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never`.", sym_decl(&*c, sym));
+    } else {
+        let d = sym_decl(&*c, sym);
+        let dn = node::get(&c.nodes, d);
+        if (dn.kids2.len() != 2) {
+            add_diag(c, "TRAP-01", "`on_trap` takes two parameters",
+                     "Signature: `(code: trap::TrapCode, loc: trap::Location) -> never`.", d);
+        }
+        if (sym_ty(&*c, sym) != types::TY_NEVER) {
+            add_diag(c, "TRAP-01", "`on_trap` must return `never`",
+                     "The trap hook never returns to the failing check.", d);
+        }
+    }
+    if (c.with_alloc != 0) {
+        if (lookup(&*c, "harmony_alloc") < 0) {
+            add_diag(c, "ALLOC-01", "freestanding allocator needs `harmony_alloc`",
+                     "Define `fn harmony_alloc(size: usize, align: usize) -> raw mut u8`.", program);
+        }
+        if (lookup(&*c, "harmony_dealloc") < 0) {
+            add_diag(c, "ALLOC-01", "freestanding allocator needs `harmony_dealloc`",
+                     "Define `fn harmony_dealloc(ptr: raw mut u8, size: usize, align: usize)`.", program);
+        }
     }
 }
 
@@ -6717,6 +6791,7 @@ export fn check_program(c: &mut Checker, program: i32) -> i32 {
         i += 1;
     }
     check_main(c);
+    check_freestanding(c, program);
     // Body pass: copy the fn list (instances may be appended during checks).
     let mut k: usize = 0;
     while (k < c.fns.len()) {

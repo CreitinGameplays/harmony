@@ -1,0 +1,40 @@
+// Same bare-metal environment, but deliberately triggers a bounds trap so the
+// compiler-emitted bridge must call on_trap with the right TrapCode.
+extern "C" fn serial_init();
+extern "C" fn serial_putc(c: u8);
+extern "C" fn cpu_halt() -> never;
+
+fn serial_print(text: &str) {
+    let b = text.as_bytes();
+    let mut i: usize = 0;
+    unchecked("COM1 was initialised and the string bytes are live") {
+        while (i < b.len()) {
+            serial_putc(b[i]);
+            i += 1;
+        }
+    }
+}
+
+fn boom() -> i32 {
+    let a: [i32; 3] = [1, 2, 3];
+    let i: usize = 7;
+    return a[i];
+}
+
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    serial_print(code.name());
+    serial_print("\n");
+    unchecked("trap test halts after reporting") {
+        cpu_halt();
+    }
+    while (true) { }
+}
+
+export extern "C" fn kernel_main() -> never {
+    unchecked("COM1 initialisation writes I/O ports") {
+        serial_init();
+    }
+    serial_print("trap test\n");
+    let _x = boom();
+    while (true) { }
+}

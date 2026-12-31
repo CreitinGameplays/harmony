@@ -264,8 +264,9 @@ static const char *trap_msg(long code) {
     }
 }
 
-// lc_trap(code, line, col, detail) — noreturn.
-void lc_trap(long code, long line, long col, long detail) {
+// lc_trap(code, line, col, detail, file) — noreturn.
+void lc_trap(long code, long line, long col, long detail, long file) {
+    (void) file;
     // A trap always reports on stderr, whatever fd a prior `print` left set.
     out_flush();
     out_fd = 2;
@@ -290,17 +291,17 @@ void lc_trap(long code, long line, long col, long detail) {
     for (;;) { }
 }
 
-// lc_check_index(i, n, line, col) — trap if i is out of [0, n).
-void lc_check_index(long i, long n, long line, long col) {
+// lc_check_index(i, n, line, col, file) — trap if i is out of [0, n).
+void lc_check_index(long i, long n, long line, long col, long file) {
     if (i < 0 || i >= n) {
-        lc_trap(T_INDEX, line, col, i);
+        lc_trap(T_INDEX, line, col, i, file);
     }
 }
 
 // lc_check_nd(i, n, axis, line, col) — per-axis check for N-D indexing. The
 // message names the axis and its length so a multi-index mistake points at
 // the failing dimension, not just a flattened offset.
-void lc_check_nd(long i, long n, long axis, long line, long col) {
+void lc_check_nd(long i, long n, long axis, long line, long col, long file) {
     if (i < 0 || i >= n) {
         out_flush();
         out_fd = 2;
@@ -336,8 +337,9 @@ static void out_user_msg(const char *p, long n) {
     for (i = 0; i < n; i++) { out_char(p[i]); }
 }
 
-// lc_trap_msg(ptr, len, line, col) — T-USER with the user's message.
-void lc_trap_msg(const char *p, long n, long line, long col) {
+// lc_trap_msg(ptr, len, line, col, file) — T-USER with the user's message.
+void lc_trap_msg(const char *p, long n, long line, long col, long file) {
+    (void) file;
     out_flush();
     out_fd = 2;
     out_str("TRAP  T-USER  ");
@@ -356,7 +358,8 @@ void lc_trap_msg(const char *p, long n, long line, long col) {
 
 // lc_assert(cond, ptr, len, line, col) — T-ASSERT when cond is false. A zero
 // length means the one-argument `assert(cond)` form (generic message).
-void lc_assert(long cond, const char *p, long n, long line, long col) {
+void lc_assert(long cond, const char *p, long n, long line, long col, long file) {
+    (void) file;
     if (cond) { return; }
     out_flush();
     out_fd = 2;
@@ -374,9 +377,9 @@ void lc_assert(long cond, const char *p, long n, long line, long col) {
     for (;;) { }
 }
 
-// lc_unreachable(line, col) — T-UNREACHABLE, the `unreachable()` builtin.
-void lc_unreachable(long line, long col) {
-    lc_trap(T_UNREACHABLE, line, col, 0);
+// lc_unreachable(line, col, file) — T-UNREACHABLE, the `unreachable()` builtin.
+void lc_unreachable(long line, long col, long file) {
+    lc_trap(T_UNREACHABLE, line, col, 0, file);
 }
 
 // lc_exit(code) — flush and stop with the given status (§14.3). No hooks run.
@@ -386,11 +389,11 @@ void lc_exit(long code) {
     for (;;) { }
 }
 
-// lc_check_slice(lo, hi, len, line, col) — trap unless the half-open range
+// lc_check_slice(lo, hi, len, line, col, file) — trap unless the half-open range
 // [lo, hi) fits inside [0, len). Guards `&a[1..3]` (§5.2, T-SLICE).
-void lc_check_slice(long lo, long hi, long len, long line, long col) {
+void lc_check_slice(long lo, long hi, long len, long line, long col, long file) {
     if (lo < 0 || hi < lo || hi > len) {
-        lc_trap(T_SLICE, line, col, lo);
+        lc_trap(T_SLICE, line, col, lo, file);
     }
 }
 
@@ -398,13 +401,13 @@ void lc_check_slice(long lo, long hi, long len, long line, long col) {
 // UTF-8 character boundary of the `&str` at (ptr, len) (§5.2: a `&s[lo..hi]`
 // slice must not split a code point). `idx == len` is the end and is valid;
 // otherwise the byte at `idx` must not be a continuation byte (`10xxxxxx`).
-void lc_check_boundary(const char *ptr, long len, long idx, long line, long col) {
+void lc_check_boundary(const char *ptr, long len, long idx, long line, long col, long file) {
     if (idx < 0 || idx > len) {
-        lc_trap(T_SLICE, line, col, idx);
+        lc_trap(T_SLICE, line, col, idx, file);
     }
     if (idx == len) { return; }
     if ((((unsigned char) ptr[idx]) & 0xC0) == 0x80) {
-        lc_trap(T_SLICE, line, col, idx);
+        lc_trap(T_SLICE, line, col, idx, file);
     }
 }
 
@@ -447,7 +450,7 @@ void *lc_alloc(usize_t n) {
         usize_t want = 1024 * 1024;
         if (n > want) { want = (n + 4095) & ~(usize_t) 4095; }
         long p = sys_mmap((long) want);
-        if (p < 0) { lc_trap(T_OOM, 0, 0, (long) n); }
+        if (p < 0) { lc_trap(T_OOM, 0, 0, (long) n, 0); }
         heap_base = (char *) p;
         heap_used = 0;
         heap_cap = want;

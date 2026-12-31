@@ -1,0 +1,15 @@
+// FLAGS: --freestanding
+// The two volatile raw-pointer intrinsics lower to LLVM volatile load/store.
+export fn on_trap(code: trap::TrapCode, loc: trap::Location) -> never {
+    while (true) { }
+}
+
+fn main() -> i32 {
+    let mut reg: u8 = 0;
+    let p: raw mut u8 = raw(&mut reg);
+    unchecked("volatile MMIO/register access is the caller's promise") {
+        p.write_volatile(65u8);
+        return p.read_volatile() as i32 - 65;
+    }
+    return 0;
+}

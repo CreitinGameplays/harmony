@@ -3,9 +3,10 @@
 > **Status: design proposal — not implemented.** The current compiler
 > (`harmony` 1.0 beta) parses only local quoted imports, `import "path.harmony";`.
 > Unquoted package imports, `.hlib` containers, `chord.toml` and the `chord`
-> binary are future work. Nothing in this document changes the v1 compiler
-> until the corresponding roadmap phase lands. Section references (§) point
-> into `docs/harmony.md`.
+> binary are future work. The compiler-side bare-metal build modes they will
+> configure are already implemented as CLI flags — see `docs/freestanding.md`.
+> Nothing in this document changes the v1 compiler until the corresponding
+> roadmap phase lands. Section references (§) point into `docs/harmony.md`.
 
 `chord` is Harmony's package manager and build tool. It owns dependency
 resolution, reproducible builds, content-addressed caching and the
@@ -213,6 +214,14 @@ into a **dependency security gate**:
 name = "web_server"
 version = "0.1.0"
 harmony = "1.0"
+# mode = "hosted"              # hosted (default) or freestanding (core.hlib only)
+# alloc = true                 # freestanding only: opt into alloc.hlib + custom hooks
+
+[build]
+# target = "x86_64-none"       # cross target (empty = host)
+# entry = "_start"             # freestanding ELF entry symbol
+# linker_script = "kernel.ld"  # optional linker script
+# trap_locs = "full"           # full | minimal | none
 
 [dependencies]
 http = "1.2.0"
@@ -228,10 +237,22 @@ deny_unchecked = true
 allow_unchecked_deps = ["sqlite_bind"]
 
 [native]
-# Declarative C FFI linking instead of arbitrary build scripts
+# Declarative C/assembly FFI linking instead of arbitrary build scripts.
+# The compiler currently accepts one transitional --link-obj=<file.o> object
+# for freestanding builds; chord will assemble/compile this list instead.
 system_libs = ["sqlite3"]
 # c_sources = ["c_src/shim.c"]
+# asm_sources = ["boot/entry.S"]
 ```
+
+Build modes map to compiler flags today (`docs/freestanding.md`):
+`mode = "hosted"` is the default; `mode = "freestanding"` is
+`--freestanding`; `alloc = true` adds `--with-alloc` (requiring
+`harmony_alloc`/`harmony_dealloc`); `--no-core` is the boot-stub mode with no
+implicit prelude. Dependency safety `CHORD-MODE-01` will reject a freestanding
+project depending on a `.hlib` that imports `std`; hosted applications may
+depend on freestanding libraries because `std.hlib` is a superset of
+`core.hlib`.
 
 - **Separated `chord audit` (§19.8.10):** reads the `AUDIT` section of each
   `.hlib` and reports three buckets separately:

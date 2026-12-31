@@ -399,6 +399,7 @@ export fn method_symbol(e: &mut Emitter, recv: i32, name: &str) -> &str {
 export fn fn_symbol(e: &mut Emitter, h: i32) -> &str {
     let n = node::get(&e.c.nodes, h);
     if (n.kind == node::AST_EXTERN_FN) { return n.sval; }
+    if (n.abi != "") { return n.sval; }   // extern "C" fn definition: literal symbol
     if (n.self_ty != 0) { return method_symbol(e, n.self_ty, n.sval); }
     if (n.sval == "main") { return "harmony_main"; }
     let mut s: str::String = str::String::make();

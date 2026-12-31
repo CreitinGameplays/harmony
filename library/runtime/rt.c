@@ -207,7 +207,7 @@ static void out_int(long v) {
 // ---------------------------------------------------------------------------
 // Raw output hooks. Trap reporting and host-side flush still use this buffered
 // writer; formatting and output macros live in `library/core/fmt*.hr` and
-// `library/std/io_macros.hr`, which call the ordinary write syscall.
+// `library/std/io.hr`, which call the ordinary write syscall.
 // ---------------------------------------------------------------------------
 void lc_set_fd(long fd) { out_flush(); out_fd = (int) fd; }
 void lc_flush(void) { out_flush(); }

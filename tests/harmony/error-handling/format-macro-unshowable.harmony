@@ -1,10 +1,10 @@
 // WANT: FMT-01
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 struct Opaque {}
 
 fn main() {
     let mut sink = str::String::make();
-    #fmt_macros::write(&mut sink, "{}", Opaque {});
+    #fmt::write(&mut sink, "{}", Opaque {});
 }

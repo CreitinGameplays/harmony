@@ -13,6 +13,18 @@
 // `story`/`fixes` list, except that every STOP now carries a concrete fix
 // (§16.1 rule 3).
 import "str.hr";
+import "fmt_debug.hr";
+
+// Thin formatting macros backed by the compiler's single `#__format_into`
+// intrinsic. Hosted callers get them implicitly from the prelude; freestanding
+// code can import this module for `#write`/`#writeln` only.
+export macro write(sink: code, fmt: code, args: code...) {
+    #__format_into(sink, fmt, args...);
+}
+
+export macro writeln(sink: code, fmt: code, args: code...) {
+    #__format_into(true, sink, fmt, args...);
+}
 
 // Formatting metadata; this does not own a buffer or depend on a sink.
 export copy enum FmtStyle {
@@ -86,33 +98,351 @@ export fn signed_digits(out: &mut [u8], value: i64, style: FmtStyle) -> usize {
     return start;
 }
 
-// TODO: Stream padding directly to the sink instead of allocating text.
-export fn unsigned_text(value: u64, style: i32, width: i32, negative: bool) -> str::String {
-    let mut mode = FmtStyle::Default;
-    if (style == 2) { mode = FmtStyle::Hex; }
-    if (style == 3) { mode = FmtStyle::UpperHex; }
-    let mut digits: [u8; 20] = [0u8; 20];
-    let start = unsigned_digits(&mut digits[..], value, mode);
-    let mut out = str::String::make();
-    let mut size = (digits.len() - start) as i32;
-    if (negative) { size += 1; }
-    while (size < width) { out.write_byte(32u8); size += 1; }
-    if (negative) { out.write_byte(45u8); }
-    for (i : start..digits.len()) { out.write_byte(digits[i]); }
-    return out;
+// ---------------------------------------------------------------------------
+// Allocation-free value formatting helpers. The caller keeps each stack-owned
+// value alive until its sink view has been consumed.
+// ---------------------------------------------------------------------------
+
+// Boolean text is static and does not require an allocator.
+export fn boolean_text(value: bool) -> &str {
+    if (value) { return "true"; }
+    return "false";
 }
 
-export fn signed_text(value: i64, style: i32, width: i32) -> str::String {
-    let mut mode = FmtStyle::Default;
-    if (style == 2) { mode = FmtStyle::Hex; }
-    if (style == 3) { mode = FmtStyle::UpperHex; }
-    let mut digits: [u8; 20] = [0u8; 20];
-    let start = signed_digits(&mut digits[..], value, mode);
-    let mut out = str::String::make();
-    let mut size = (digits.len() - start) as i32;
-    while (size < width) { out.write_byte(32u8); size += 1; }
-    for (i : start..digits.len()) { out.write_byte(digits[i]); }
-    return out;
+// Count Unicode scalar values, saturating at the largest supported width.
+export fn scalar_count(text: &str) -> i32 {
+    let bytes = text.as_bytes();
+    let mut count: i32 = 0;
+    let mut i: usize = 0;
+    while (i < bytes.len()) {
+        if ((bytes[i] < 128u8 || bytes[i] >= 192u8) && count < 2147483647) {
+            count += 1;
+        }
+        i += 1;
+    }
+    return count;
+}
+
+// The sign prefix of a formatted signed integer, for zero-fill ordering.
+export fn sign(text: &str) -> &str {
+    if (text.len() > 0 && text.as_bytes()[0] == 45u8) { return "-"; }
+    return "";
+}
+
+// Drop the sign so zero padding can be emitted between it and the digits.
+export fn magnitude_view(text: &str) -> &str {
+    if (text.len() > 0 && text.as_bytes()[0] == 45u8) {
+        return &text[1..text.len()];
+    }
+    return text;
+}
+
+// Precision counts Unicode scalar values and never splits a UTF-8 sequence.
+export fn text_prefix(text: &str, precision: i32) -> &str {
+    if (precision < 0) { return text; }
+    let bytes = text.as_bytes();
+    let mut end: usize = 0;
+    let mut count: i32 = 0;
+    while (end < bytes.len() && count < precision) {
+        end += 1;
+        while (end < bytes.len() && bytes[end] >= 128u8 && bytes[end] < 192u8) {
+            end += 1;
+        }
+        count += 1;
+    }
+    return &text[0..end];
+}
+
+// A stack-owned view: keep this value alive until the sink consumes as_str().
+export struct IntegerText {
+    bytes: [u8; 20];
+    start: usize;
+}
+
+methods IntegerText {
+    export fn len(&self) -> i32 { return (20 - self.start) as i32; }
+
+    export fn character(value: char, style: FmtStyle) -> IntegerText {
+        let scalar = value as u32;
+        let mut text = IntegerText { .bytes = [0u8; 20], .start = 19 };
+        if (scalar < 128u32) {
+            text.bytes[19] = scalar as u8;
+        } else if (scalar < 2048u32) {
+            text.start = 18;
+            text.bytes[18] = (192u32 + scalar / 64u32) as u8;
+            text.bytes[19] = (128u32 + scalar % 64u32) as u8;
+        } else if (scalar < 65536u32) {
+            text.start = 17;
+            text.bytes[17] = (224u32 + scalar / 4096u32) as u8;
+            text.bytes[18] = (128u32 + (scalar / 64u32) % 64u32) as u8;
+            text.bytes[19] = (128u32 + scalar % 64u32) as u8;
+        } else {
+            text.start = 16;
+            text.bytes[16] = (240u32 + scalar / 262144u32) as u8;
+            text.bytes[17] = (128u32 + (scalar / 4096u32) % 64u32) as u8;
+            text.bytes[18] = (128u32 + (scalar / 64u32) % 64u32) as u8;
+            text.bytes[19] = (128u32 + scalar % 64u32) as u8;
+        }
+        return text;
+    }
+
+    // A debug character is quoted. Escape ASCII controls and delimiters;
+    // printable Unicode remains intact as UTF-8.
+    export fn character_debug(value: char, style: FmtStyle) -> IntegerText {
+        let scalar = value as u32;
+        let mut text = IntegerText::character(value, style);
+        if (scalar < 32u32 || (scalar >= 127u32 && scalar <= 159u32)
+            || scalar == 39u32 || scalar == 92u32) {
+            let mut escape: u8 = 0u8;
+            if (scalar == 0u32) { escape = 48u8; }
+            else if (scalar == 9u32) { escape = 116u8; }
+            else if (scalar == 10u32) { escape = 110u8; }
+            else if (scalar == 13u32) { escape = 114u8; }
+            else if (scalar == 39u32) { escape = 39u8; }
+            else if (scalar == 92u32) { escape = 92u8; }
+            if (escape != 0u8) {
+                text.start = 16;
+                text.bytes[16] = 39u8;
+                text.bytes[17] = 92u8;
+                text.bytes[18] = escape;
+                text.bytes[19] = 39u8;
+                return text;
+            }
+            // Remaining controls use an unambiguous hexadecimal escape.
+            let mut digits: [u8; 20] = [0u8; 20];
+            let first = unsigned_digits(&mut digits[..], scalar as u64, FmtStyle::Hex);
+            let len = 20 - first;
+            text.start = 20 - (len + 6);
+            text.bytes[text.start] = 39u8;
+            text.bytes[text.start + 1] = 92u8;
+            text.bytes[text.start + 2] = 117u8;
+            text.bytes[text.start + 3] = 123u8;
+            let mut i: usize = 0;
+            while (i < len) {
+                text.bytes[text.start + 4 + i] = digits[first + i];
+                i += 1;
+            }
+            text.bytes[18] = 125u8;
+            text.bytes[19] = 39u8;
+            return text;
+        }
+        // Move the UTF-8 bytes left one position to make room for the quote.
+        let mut i = text.start;
+        while (i < 20) {
+            text.bytes[i - 1] = text.bytes[i];
+            i += 1;
+        }
+        text.start -= 2;
+        text.bytes[text.start] = 39u8;
+        text.bytes[19] = 39u8;
+        return text;
+    }
+
+    export fn unsigned(value: u64, style: FmtStyle) -> IntegerText {
+        let mut text = IntegerText { .bytes = [0u8; 20], .start = 0 };
+        text.start = unsigned_digits(&mut text.bytes[..], value, style);
+        return text;
+    }
+
+    export fn signed(value: i64, style: FmtStyle) -> IntegerText {
+        let mut text = IntegerText { .bytes = [0u8; 20], .start = 0 };
+        text.start = signed_digits(&mut text.bytes[..], value, style);
+        return text;
+    }
+
+    export fn as_str(&self) -> &str {
+        // Constructors produce ASCII digits/escapes or valid encoded scalars.
+        unchecked("the formatted bytes are valid UTF-8 and the buffer is live") {
+            return str::from_parts((&self.bytes[self.start]) as raw u8, 20 - self.start);
+        }
+    }
+}
+
+// Allocation-free fixed-decimal float formatting. The buffer is stack-owned
+// and borrowed through `as_str()`; callers keep the value alive until the sink
+// has consumed its view.
+export const MAX_FRACTION_DIGITS: i32 = 12;
+
+export struct FloatText {
+    // 309 integer digits (f64 max) + sign + '.' + 12 fractional digits.
+    bytes: [u8; 340];
+    length: usize;
+}
+
+methods FloatText {
+    export fn len(&self) -> i32 { return self.length as i32; }
+
+    // `precision < 0` is the default display form: up to six fractional
+    // digits, trailing zeros trimmed, integral values keeping `.0`.
+    // `precision == 0` omits the fractional part entirely. Larger fixed
+    // precisions emit the computed digits here; the caller streams any zeros
+    // beyond MAX_FRACTION_DIGITS.
+    export fn format(value: f64, precision: i32) -> FloatText {
+        let mut text = FloatText { .bytes = [0u8; 340], .length = 0 };
+        if (value != value) {
+            text.bytes[0] = 78u8;   // N
+            text.bytes[1] = 97u8;   // a
+            text.bytes[2] = 78u8;   // N
+            text.length = 3;
+            return text;
+        }
+        if (value > 1.7976931348623157e308) {
+            text.bytes[0] = 105u8;  // i
+            text.bytes[1] = 110u8;  // n
+            text.bytes[2] = 102u8;  // f
+            text.length = 3;
+            return text;
+        }
+        if (value < -1.7976931348623157e308) {
+            text.bytes[0] = 45u8;   // -
+            text.bytes[1] = 105u8;
+            text.bytes[2] = 110u8;
+            text.bytes[3] = 102u8;
+            text.length = 4;
+            return text;
+        }
+        let mut d = value;
+        let mut negative = false;
+        if (d < 0.0) {
+            negative = true;
+            d = -d;
+        }
+        let mut fixed = false;
+        let mut want: i32 = 6;
+        if (precision >= 0) {
+            fixed = true;
+            want = precision;
+            if (want > MAX_FRACTION_DIGITS) { want = MAX_FRACTION_DIGITS; }
+        }
+        if (negative) {
+            text.bytes[text.length] = 45u8;
+            text.length += 1;
+        }
+        // Finite magnitudes at or beyond i64::MAX are exact integers whose
+        // decimal digits come from the IEEE-754 mantissa scaled by 2^exp.
+        if (d >= 9223372036854775808.0) {
+            let mut exp: i32 = 0;
+            let mut mant: u64 = 0u64;
+            unchecked("finite positive f64 reinterpreted as its 64-bit layout") {
+                let bits = reinterpret<f64, u64>(d);
+                let ebits = ((bits >> 52u64) & 2047u64) as i32;
+                exp = ebits - 1075;
+                mant = (bits & 4503599627370495u64) | 4503599627370496u64;
+            }
+            let mut digits: [u8; 340] = [0u8; 340];
+            let mut len: usize = 0;
+            while (mant > 0u64) {
+                digits[len] = (mant % 10u64) as u8;
+                mant /= 10u64;
+                len += 1;
+            }
+            let mut step: i32 = 0;
+            while (step < exp) {
+                let mut carry: u8 = 0;
+                let mut j: usize = 0;
+                while (j < len) {
+                    let v = digits[j] * 2u8 + carry;
+                    digits[j] = v % 10u8;
+                    carry = v / 10u8;
+                    j += 1;
+                }
+                if (carry != 0) {
+                    digits[len] = carry;
+                    len += 1;
+                }
+                step += 1;
+            }
+            let mut k: usize = len;
+            while (k > 0) {
+                k -= 1;
+                text.bytes[text.length] = 48u8 + digits[k];
+                text.length += 1;
+            }
+            if (fixed && precision == 0) { return text; }
+            text.bytes[text.length] = 46u8;   // '.'
+            text.length += 1;
+            if (fixed) {
+                let mut z: i32 = 0;
+                while (z < want) {
+                    text.bytes[text.length] = 48u8;
+                    text.length += 1;
+                    z += 1;
+                }
+            } else {
+                text.bytes[text.length] = 48u8;
+                text.length += 1;
+            }
+            return text;
+        }
+        let mut ip: i64 = d as i64;
+        let frac = d - (ip as f64);
+        let mut have: i32 = 0;
+        let mut scaled: u64 = 0u64;
+        if (want > 0) {
+            have = want;
+            let mut scale: f64 = 1.0;
+            let mut i: i32 = 0;
+            while (i < have) {
+                scale = scale * 10.0;
+                i += 1;
+            }
+            scaled = ((frac * scale) + 0.5) as u64;
+            let limit = scale as u64;
+            if (scaled >= limit) {
+                scaled -= limit;
+                ip += 1i64;
+            }
+        }
+        let mut intbuf: [u8; 20] = [0u8; 20];
+        let first = unsigned_digits(&mut intbuf[..], ip as u64, FmtStyle::Default);
+        let mut j: usize = first;
+        while (j < 20) {
+            text.bytes[text.length] = intbuf[j];
+            text.length += 1;
+            j += 1;
+        }
+        if (fixed && precision == 0) { return text; }
+        let mut fbuf: [u8; 12] = [0u8; 12];
+        let mut n = scaled;
+        let mut k: usize = have as usize;
+        while (k > 0) {
+            k -= 1;
+            fbuf[k] = (48u64 + (n % 10u64)) as u8;
+            n /= 10u64;
+        }
+        text.bytes[text.length] = 46u8;   // '.'
+        text.length += 1;
+        if (fixed) {
+            let mut idx: usize = 0;
+            while (idx < have as usize) {
+                text.bytes[text.length] = fbuf[idx];
+                text.length += 1;
+                idx += 1;
+            }
+        } else {
+            let mut last: usize = have as usize;
+            while (last > 0 && fbuf[last - 1] == 48u8) { last -= 1; }
+            if (last == 0) {
+                text.bytes[text.length] = 48u8;
+                text.length += 1;
+            } else {
+                let mut idx: usize = 0;
+                while (idx < last) {
+                    text.bytes[text.length] = fbuf[idx];
+                    text.length += 1;
+                    idx += 1;
+                }
+            }
+        }
+        return text;
+    }
+
+    export fn as_str(&self) -> &str {
+        // The constructor writes ASCII digits, signs, dot, NaN, or inf.
+        unchecked("the formatted bytes are ASCII and the buffer is live") {
+            return str::from_parts((&self.bytes[0]) as raw u8, self.length);
+        }
+    }
 }
 
 // Severities (§16.4). STOP stops the build, WARN only under --strict, and

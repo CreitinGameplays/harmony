@@ -77,12 +77,11 @@ output must use deterministic field order.
   signed hex, width, precision, zero-fill, and floating-point edge cases.
   Unsigned decimal and both hex cases already have caller-buffer digit
   helpers, for signed and unsigned values. Signed conversion uses a leading
-  minus sign. `core/fmt_integer.hr` wraps these digits in a stack-owned buffer
-  with a borrowed string view, and `core/fmt_float.hr` does the same for
-  fixed-decimal floats; the temporary modules keep the frozen seed from
-  compiling an indexed-borrow pattern that its LLVM emitter mishandles. The
-  current compiler fixes that emitter bug. The intrinsic creates and retains
-  these buffers for integer, float, character, boolean, and text fields.
+  minus sign. `core/fmt.hr` wraps those digits in stack-owned buffers with
+  borrowed string views and formats fixed-decimal floats, including finite
+  magnitudes beyond i64 via exact mantissa-to-decimal conversion. The
+  intrinsic creates and retains these buffers for integer, float, character,
+  boolean, and text fields.
   Integer, character, boolean, float, and text width padding streams to the
   sink. Text width and precision count Unicode scalar values; precision
   truncates only on UTF-8 boundaries. Zero-fill emits padding after the sign
@@ -93,9 +92,9 @@ output must use deterministic field order.
   unqualified spellings, while `--freestanding` resolves only `#write` and
   `#writeln` from the core formatting helpers.
   - [x] Parse and validate specs and arity at expansion time. Lower
-    literal-only plans to ordinary sink calls through the explicitly
-    imported `core/fmt_macros.hr` wrapper. Keep that module out of the
-    compiler's import graph until the seed understands macros.
+    literal-only plans to ordinary sink calls through the `core/fmt.hr`
+    `#write`/`#writeln` wrappers. Keep that module out of the compiler's
+    import graph until the seed understands macros.
   - [x] Lower plain `{}` for `&str` and custom `show` methods. Check types
     before deciding whether a capture copies, borrows a place, or owns a
     temporary. Evaluate captures left to right before the sink.

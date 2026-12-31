@@ -1,6 +1,6 @@
 // EXPECT: 0
 import "../../../library/alloc/string.hr";
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 fn main() -> i32 {
@@ -20,5 +20,12 @@ fn main() -> i32 {
     // Rounding at the sixth fractional digit carries into the integer part.
     let carry = #string::format("{}|{:.2}", 9.9999999, 9.999);
     if (carry.as_str() != "10.0|10.00") { return 6; }
+    // Finite magnitudes beyond i64 use exact mantissa-to-decimal conversion.
+    let huge = #string::format("{}|{}|{:.0}|{:.2}",
+                               1.0e20, 1.0e23, 1.0e23, 1.0e23);
+    if (huge.as_str() != "100000000000000000000.0|99999999999999991611392.0|99999999999999991611392|99999999999999991611392.00") { return 7; }
+    let boundary = #string::format("{}|{}|{:.15}",
+                                   9223372036854775808.0, -1.0e20, 1.0e20);
+    if (boundary.as_str() != "9223372036854775808.0|-100000000000000000000.0|100000000000000000000.000000000000000") { return 8; }
     return 0;
 }

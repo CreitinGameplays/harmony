@@ -1,11 +1,11 @@
 // EXPECT: 0
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 fn main() -> i32 {
     let mut text = str::String::make();
-    #fmt_macros::write(&mut text, "");
-    #fmt_macros::write(&mut text, "héllo {{world}}");
+    #fmt::write(&mut text, "");
+    #fmt::write(&mut text, "héllo {{world}}");
     if (text.as_str() != "héllo {world}") { return 1; }
     return 0;
 }

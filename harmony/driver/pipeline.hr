@@ -175,7 +175,7 @@ fn discover(root: &str, freestanding: i32) -> Discovery {
     }
     if (need_fmt) {
         if (add_prelude_path(&mut d, &mut visited, &mut missing,
-                             "library/core/fmt_macros.hr") != 0) {
+                             "library/core/fmt.hr") != 0) {
             d.ok = -1; d.missing = missing.as_str(); return d;
         }
     }
@@ -187,7 +187,7 @@ fn discover(root: &str, freestanding: i32) -> Discovery {
     }
     if (need_io) {
         if (add_prelude_path(&mut d, &mut visited, &mut missing,
-                             "library/std/io_macros.hr") != 0) {
+                             "library/std/io.hr") != 0) {
             d.ok = -1; d.missing = missing.as_str(); return d;
         }
     }

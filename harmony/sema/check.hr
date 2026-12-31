@@ -3615,21 +3615,21 @@ fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
     name.push("$format_integer_");
     name.push_i64(h as i64);
     let path = node::new_node(&mut c.nodes, node::AST_PATH);
-    let mut ctor = "fmt_integer::IntegerText::unsigned";
+    let mut ctor = "fmt::IntegerText::unsigned";
     let mut target_ty = types::TY_U64;
     let is_text = ty == types::TY_BOOL
         || types::type_kind(&c.types, ty) == types::CTY_STRREF;
     if (types::is_signed(ty)) {
-        ctor = "fmt_integer::IntegerText::signed";
+        ctor = "fmt::IntegerText::signed";
         target_ty = types::TY_I64;
     }
     if (ty == types::TY_CHAR) {
-        ctor = "fmt_integer::IntegerText::character";
-        if (style == 1) { ctor = "fmt_integer::IntegerText::character_debug"; }
+        ctor = "fmt::IntegerText::character";
+        if (style == 1) { ctor = "fmt::IntegerText::character_debug"; }
         target_ty = types::TY_CHAR;
     }
-    if (ty == types::TY_BOOL) { ctor = "fmt_integer::boolean_text"; }
-    else if (is_text) { ctor = "fmt_integer::text_prefix"; }
+    if (ty == types::TY_BOOL) { ctor = "fmt::boolean_text"; }
+    else if (is_text) { ctor = "fmt::text_prefix"; }
     node::set_sval(&mut c.nodes, path, ctor);
     let mut value = operand;
     if (ty != types::TY_CHAR && !is_text) {
@@ -3673,7 +3673,7 @@ fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
         let length_call = node::new_node(&mut c.nodes, node::AST_CALL);
         if (is_text) {
             let counter = node::new_node(&mut c.nodes, node::AST_PATH);
-            node::set_sval(&mut c.nodes, counter, "fmt_integer::scalar_count");
+            node::set_sval(&mut c.nodes, counter, "fmt::scalar_count");
             node::set_a(&mut c.nodes, length_call, counter);
             node::push_kid(&mut c.nodes, length_call, length_local);
         } else {
@@ -3694,7 +3694,7 @@ fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
         if (split_sign) {
             // A zero-filled negative number keeps its sign before the zeros.
             let sign_path = node::new_node(&mut c.nodes, node::AST_PATH);
-            node::set_sval(&mut c.nodes, sign_path, "fmt_integer::sign");
+            node::set_sval(&mut c.nodes, sign_path, "fmt::sign");
             let sign_call = node::new_node(&mut c.nodes, node::AST_CALL);
             node::set_a(&mut c.nodes, sign_call, sign_path);
             node::push_kid(&mut c.nodes, sign_call,
@@ -3736,7 +3736,7 @@ fn lower_format_integer(c: &mut Checker, h: i32, n: &node::Node,
     let mut final_view = format_view_expr(c, name.as_str(), is_text);
     if (split_sign) {
         let mag_path = node::new_node(&mut c.nodes, node::AST_PATH);
-        node::set_sval(&mut c.nodes, mag_path, "fmt_integer::magnitude_view");
+        node::set_sval(&mut c.nodes, mag_path, "fmt::magnitude_view");
         let mag_call = node::new_node(&mut c.nodes, node::AST_CALL);
         node::set_a(&mut c.nodes, mag_call, mag_path);
         node::push_kid(&mut c.nodes, mag_call, final_view);
@@ -3776,7 +3776,7 @@ fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
         if (computed > 12) { computed = 12; }
     }
     let path = node::new_node(&mut c.nodes, node::AST_PATH);
-    node::set_sval(&mut c.nodes, path, "fmt_float::FloatText::format");
+    node::set_sval(&mut c.nodes, path, "fmt::FloatText::format");
     let precision_node = node::new_node(&mut c.nodes, node::AST_INT_LIT);
     node::set_ival(&mut c.nodes, precision_node, computed);
     let construct = node::new_node(&mut c.nodes, node::AST_CALL);
@@ -3821,7 +3821,7 @@ fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
 
         if (split_sign) {
             let sign_path = node::new_node(&mut c.nodes, node::AST_PATH);
-            node::set_sval(&mut c.nodes, sign_path, "fmt_integer::sign");
+            node::set_sval(&mut c.nodes, sign_path, "fmt::sign");
             let sign_call = node::new_node(&mut c.nodes, node::AST_CALL);
             node::set_a(&mut c.nodes, sign_call, sign_path);
             node::push_kid(&mut c.nodes, sign_call,
@@ -3862,7 +3862,7 @@ fn lower_format_float(c: &mut Checker, h: i32, n: &node::Node,
     let mut final_view = format_view_expr(c, name.as_str(), false);
     if (split_sign) {
         let mag_path = node::new_node(&mut c.nodes, node::AST_PATH);
-        node::set_sval(&mut c.nodes, mag_path, "fmt_integer::magnitude_view");
+        node::set_sval(&mut c.nodes, mag_path, "fmt::magnitude_view");
         let mag_call = node::new_node(&mut c.nodes, node::AST_CALL);
         node::set_a(&mut c.nodes, mag_call, mag_path);
         node::push_kid(&mut c.nodes, mag_call, final_view);
@@ -4155,10 +4155,10 @@ fn check_format_field(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
         let plain = node::get(&c.nodes, h);
         return check_call(c, h, &plain);
     }
-    // TODO: Dispatch parsed specifications to the library format helpers.
-    // Never silently ignore a specification while that lowering is incomplete.
+    // Every supported primitive/spec combination was dispatched above; the
+    // remaining shapes are deliberate FMT-01 rejections, not missing helpers.
     if (packed != 0 || callee.ival != -1) {
-        err_fmt(c, operand, "format specifier is not supported yet",
+        err_fmt(c, operand, "format specifier is not supported for this type",
                 "Use a supported specifier for this type, or add a `show_spec` method.");
         return types::TY_INVALID;
     }
@@ -4724,11 +4724,9 @@ fn macro_arg_problem(c: &Checker, arg: &node::Node, kind: &str) -> bool {
     return true;
 }
 
-// Validates a macro declaration and registers it in the macro namespace. The
-// body is deliberately not checked: its parameters are not runtime values,
-// and expansion is the second half of §20.5.
-// TODO: extend this to validate the body during expansion (scoped `return`,
-// pack-unrolled `for`, call forwarding) once the stage-3.5 expander exists.
+// Validates a macro declaration and registers it in the macro namespace.
+// Parameter shape is checked here; the body is checked when each call is
+// expanded (scoped `return`, pack-unrolled `for`, and call forwarding).
 fn register_macro(c: &mut Checker, h: i32) {
     let n = node::get(&c.nodes, h);
     if (find_macro(&*c, n.sval) >= 0) {

@@ -250,13 +250,13 @@ fn has_colons(s: &str) -> bool {
 // user-declared macro of the same name wins because this is only consulted
 // when the exact spelling is absent.
 fn prelude_alias(name: &str) -> &str {
-    if (name == "write") { return "fmt_macros::write"; }
-    if (name == "writeln") { return "fmt_macros::writeln"; }
+    if (name == "write") { return "fmt::write"; }
+    if (name == "writeln") { return "fmt::writeln"; }
     if (name == "format") { return "string::format"; }
-    if (name == "print") { return "io_macros::print"; }
-    if (name == "println") { return "io_macros::println"; }
-    if (name == "eprint") { return "io_macros::eprint"; }
-    if (name == "eprintln") { return "io_macros::eprintln"; }
+    if (name == "print") { return "io::print"; }
+    if (name == "println") { return "io::println"; }
+    if (name == "eprint") { return "io::eprint"; }
+    if (name == "eprintln") { return "io::eprintln"; }
     return "";
 }
 

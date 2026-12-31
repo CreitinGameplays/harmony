@@ -1,5 +1,24 @@
 // Borrowed process streams. These handles do not own or close their fds.
 import "sys.hr";
+import "../core/fmt.hr";
+
+// Output macros live beside the streams they write to. Hosted programs get
+// these implicitly from the prelude; explicit imports still work as #io::print.
+export macro print(fmt: code, args: code...) {
+    #__format_into(io::stdout(), fmt, args...);
+}
+
+export macro println(fmt: code, args: code...) {
+    #__format_into(true, io::stdout(), fmt, args...);
+}
+
+export macro eprint(fmt: code, args: code...) {
+    #__format_into(io::stderr(), fmt, args...);
+}
+
+export macro eprintln(fmt: code, args: code...) {
+    #__format_into(true, io::stderr(), fmt, args...);
+}
 
 export struct Stdout {}
 export struct Stderr {}

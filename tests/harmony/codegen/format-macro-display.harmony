@@ -1,5 +1,5 @@
 // EXPECT: 0
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 struct Label { value: &str; }
@@ -32,18 +32,18 @@ fn flag(order: &mut str::String) -> bool {
 
 fn main() -> i32 {
     let mut order = str::String::make();
-    #fmt_macros::write(make_sink(&mut order), "{}{}", next(&mut order, "1"), next(&mut order, "2"));
+    #fmt::write(make_sink(&mut order), "{}{}", next(&mut order, "1"), next(&mut order, "2"));
     if (order.as_str() != "123") { return 1; }
     order.clear();
-    #fmt_macros::writeln(make_sink(&mut order), "{:6} {}", number(&mut order), flag(&mut order));
+    #fmt::writeln(make_sink(&mut order), "{:6} {}", number(&mut order), flag(&mut order));
     if (order.as_str() != "123") { return 4; }
     order.clear();
-    #fmt_macros::writeln(make_sink(&mut order), "{:7.2} {}", next(&mut order, "1"), flag(&mut order));
+    #fmt::writeln(make_sink(&mut order), "{:7.2} {}", next(&mut order, "1"), flag(&mut order));
     if (order.as_str() != "123") { return 5; }
 
     let label = Label { .value = "green" };
     let mut sink = str::String::make();
-    #fmt_macros::write(&mut sink, "a{}:{}:{}z", label, "blue", Label { .value = "red" });
+    #fmt::write(&mut sink, "a{}:{}:{}z", label, "blue", Label { .value = "red" });
     if (sink.as_str() != "agreen:blue:redz") { return 2; }
     if (label.value != "green") { return 3; }
     return 0;

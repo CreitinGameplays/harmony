@@ -1,16 +1,16 @@
 // EXPECT: 0
 // EXPECT-OUT: stdout!
 import "../../../library/alloc/string.hr";
-import "../../../library/core/fmt_macros.hr";
-import "../../../library/std/io_macros.hr";
+import "../../../library/core/fmt.hr";
+import "../../../library/std/io.hr";
 
 fn main() -> i32 {
     let mut text = #string::format("hello {}", "world");
-    #fmt_macros::writeln(&mut text, "!");
+    #fmt::writeln(&mut text, "!");
     if (text.as_str() != "hello world!\n") { return 1; }
-    #io_macros::print("std{}", "out");
-    #io_macros::println("!");
-    #io_macros::eprint("std{}", "err");
-    #io_macros::eprintln("!");
+    #io::print("std{}", "out");
+    #io::println("!");
+    #io::eprint("std{}", "err");
+    #io::eprintln("!");
     return 0;
 }

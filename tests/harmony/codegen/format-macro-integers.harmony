@@ -1,14 +1,14 @@
 // EXPECT: 0
 import "../../../library/alloc/string.hr";
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
-import "../../../library/std/io_macros.hr";
+import "../../../library/std/io.hr";
 
 fn main() -> i32 {
     let min: i64 = -9223372036854775807i64 - 1i64;
     let max: u64 = 18446744073709551615u64;
     let mut out = str::String::make();
-    #fmt_macros::write(&mut out, "{} {:x} {:X} {}", min, -175i32, max, 0u8);
+    #fmt::write(&mut out, "{} {:x} {:X} {}", min, -175i32, max, 0u8);
     if (out.as_str() != "-9223372036854775808 -af FFFFFFFFFFFFFFFF 0") { return 1; }
     let text = #string::format("{:x} {}", 255u32, 42i32);
     if (text.as_str() != "ff 42") { return 2; }
@@ -24,7 +24,7 @@ fn main() -> i32 {
     if (flags.as_str() != "true false") { return 7; }
     let wide = #string::format("|{:25}|", 9u8);
     if (wide.as_str() != "|                        9|") { return 8; }
-    #io_macros::println("integer {:X}", 48879u32);
-    #io_macros::eprintln("integer {}", -12i32);
+    #io::println("integer {:X}", 48879u32);
+    #io::eprintln("integer {}", -12i32);
     return 0;
 }

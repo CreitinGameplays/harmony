@@ -1,5 +1,5 @@
 // WANT: FMT-01
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 struct Value {}
@@ -9,5 +9,5 @@ methods Value {
 
 fn main() {
     let mut out = str::String::make();
-    #fmt_macros::write(&mut out, "{?}", Value {});
+    #fmt::write(&mut out, "{?}", Value {});
 }

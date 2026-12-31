@@ -1,8 +1,8 @@
 // WANT: FMT-01
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 fn main() {
     let mut out = str::String::make();
-    #fmt_macros::write(&mut out, "{:.2}", true);
+    #fmt::write(&mut out, "{:.2}", true);
 }

@@ -1,5 +1,5 @@
 // EXPECT-TRAP: T-USER
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 fn main() {
@@ -7,7 +7,7 @@ fn main() {
     let mut out = str::String::make();
     unchecked("deliberately construct a malformed &str to test validation") {
         let malformed = str::from_parts((&bytes[0]) as raw u8, 2);
-        #fmt_macros::write(&mut out, "{?}", malformed);
+        #fmt::write(&mut out, "{?}", malformed);
     }
     if (!out.is_empty()) { trap("partial output"); }
 }

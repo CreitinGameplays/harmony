@@ -1,6 +1,6 @@
 // EXPECT: 0
 import "../../../library/alloc/string.hr";
-import "../../../library/core/fmt_macros.hr";
+import "../../../library/core/fmt.hr";
 import "../../../library/core/str.hr";
 
 fn main() -> i32 {

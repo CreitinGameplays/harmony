@@ -1,0 +1,113 @@
+// library/std/nd.hr — runtime-rank N-dimensional growable vectors.
+//
+// `NdVec<T>` keeps every element in one flat row-major `vec::Vec<T>` block
+// plus a `vec::Vec<usize>` of dimension lengths. The compiler recognizes the
+// type by name for `v[i, j, ...]` indexing and the shared N-D methods (`dim`,
+// `rank`, `len`, `shape`, `view`, `view_mut`, `as_flat`, `axis`); everything
+// here is the owning storage and reshaping layer built on `vec::Vec<T>`.
+//
+// `NdVec<T>` has a runtime rank, so it handles 2D, 5D, or 12D tensors chosen
+// after compilation. Fixed-rank shapes use `[T; d0, d1, ...]` and
+// `&[T; _, _, ...]` directly.
+import "../core/vec.hr";
+
+export struct NdVec<T> {
+    buf: vec::Vec<T>;
+    dims: vec::Vec<usize>;
+}
+
+methods<T> NdVec<T> {
+    // An empty vector: rank 0, zero elements.
+    export fn make() -> NdVec<T> {
+        return NdVec { .buf = vec::Vec<T>::make(), .dims = vec::Vec<usize>::make() };
+    }
+
+    // Reinterprets the flat buffer with a new shape. Returns false (leaving
+    // the shape untouched) when the product of the new dimensions does not
+    // match the current element count. The buffer is always row-major, so
+    // the reshape is a pure metadata change.
+    export fn reshape(&mut self, shape: &[usize]) -> bool {
+        let mut n: usize = 1;
+        let mut i: usize = 0;
+        while (i < shape.len()) {
+            n = n * shape[i];
+            i += 1;
+        }
+        if (n != self.buf.len()) { return false; }
+        self.dims.clear();
+        i = 0;
+        while (i < shape.len()) {
+            self.dims.push(shape[i]);
+            i += 1;
+        }
+        return true;
+    }
+
+    // Appends `block`'s leaves along the outer axis. The block is one
+    // rank-minus-one slab: its length must be a whole multiple of the inner
+    // volume (the product of all axes after axis 0). Returns false when the
+    // rank is zero or the length does not divide evenly.
+    export fn push_outer(&mut self, block: &[T]) -> bool {
+        if (self.dims.len() == 0) { return false; }
+        let mut inner: usize = 1;
+        let mut i: usize = 1;
+        while (i < self.dims.len()) {
+            inner = inner * *self.dims.get(i);
+            i += 1;
+        }
+        if (inner == 0 || block.len() % inner != 0) { return false; }
+        i = 0;
+        while (i < block.len()) {
+            self.buf.push(block[i]);
+            i += 1;
+        }
+        let added = block.len() / inner;
+        let mut d0 = *self.dims.get(0);
+        d0 = d0 + added;
+        self.dims.set(0, d0);
+        return true;
+    }
+
+    // Zeroes the element count and shape while keeping the allocation.
+    export fn clear(&mut self) {
+        self.buf.clear();
+        self.dims.clear();
+    }
+}
+
+methods<T: copy> NdVec<T> {
+    // Row-major `NdVec` filled with `v`, shaped from `shape`.
+    export fn filled(shape: &[usize], v: T) -> NdVec<T> {
+        let mut total: usize = 1;
+        let mut i: usize = 0;
+        while (i < shape.len()) {
+            total = total * shape[i];
+            i += 1;
+        }
+        let mut out = NdVec<T>::make();
+        out.buf = vec::Vec<T>::filled(total, v);
+        i = 0;
+        while (i < shape.len()) {
+            out.dims.push(shape[i]);
+            i += 1;
+        }
+        return out;
+    }
+
+    // The same constructor under the name used by the tensor examples.
+    export fn from_shape(shape: &[usize], v: T) -> NdVec<T> {
+        return NdVec<T>::filled(shape, v);
+    }
+
+    // A structural copy of the shape and the flat elements.
+    export fn clone(&self) -> NdVec<T> {
+        let mut out = NdVec<T>::make();
+        out.buf = self.buf.clone();
+        let mut i: usize = 0;
+        while (i < self.dims.len()) {
+            out.dims.push(*self.dims.get(i));
+            i += 1;
+        }
+        return out;
+    }
+}

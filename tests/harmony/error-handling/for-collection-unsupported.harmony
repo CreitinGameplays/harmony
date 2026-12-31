@@ -1,11 +1,12 @@
 // WANT: TYPE-05
-// `for (x : collection)` needs the iteration protocol (`fn next(&mut self) ->
-// Maybe<T>`, §8.5), which is not implemented yet, so a non-range iterable is
-// reported rather than silently miscompiled. The compiler must never crash.
+// `for (x : collection)` accepts ranges, N-D arrays/views, and types with the
+// iteration protocol (`fn next(&mut self) -> Maybe<T>`, §8.5). Any other value
+// is reported rather than silently miscompiled.
+struct P { x: i32; }
 fn main() -> i32 {
-    let a = [1, 2, 3];
+    let p = P { .x = 1 };
     let mut s = 0;
-    for (x : a) {
+    for (x : p) {
         s = s + x;
     }
     return s;

@@ -1,0 +1,6 @@
+// WANT: TYPE-01
+fn f(m: &[i32; _, _]) -> i32 { return m[0, 0]; }
+fn main() -> i32 {
+    let a: [u8; 2, 2] = [[1, 2], [3, 4]];
+    return f(&a);
+}

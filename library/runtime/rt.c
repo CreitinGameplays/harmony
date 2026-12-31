@@ -465,6 +465,33 @@ void lc_check_index(long i, long n, long line, long col) {
     }
 }
 
+// lc_check_nd(i, n, axis, line, col) — per-axis check for N-D indexing. The
+// message names the axis and its length so a multi-index mistake points at
+// the failing dimension, not just a flattened offset.
+void lc_check_nd(long i, long n, long axis, long line, long col) {
+    if (i < 0 || i >= n) {
+        out_flush();
+        out_fd = 2;
+        out_str("TRAP  T-INDEX  index out of range (axis ");
+        out_int(axis);
+        out_str(": index ");
+        out_int(i);
+        out_str(", length ");
+        out_int(n);
+        out_str(")");
+        if (line > 0) {
+            out_str("  at line ");
+            out_int(line);
+            out_str(":");
+            out_int(col);
+        }
+        out_char('\n');
+        out_flush();
+        sys(SYS_exit_group, 70, 0, 0);
+        for (;;) { }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Prelude traps (§15.1): trap(msg), assert(cond[, msg]), unreachable(), exit().
 // These are the compiler-recognized builtins the self-hosted rewrite needs to

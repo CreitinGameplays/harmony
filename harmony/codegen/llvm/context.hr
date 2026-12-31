@@ -213,6 +213,12 @@ export fn type_name(e: &mut Emitter, id: i32) -> &str {
     if (id == types::TY_UNIT || id == types::TY_NEVER) { return "void"; }
     let k = types::type_kind(&e.c.types, id);
     if (k == types::CTY_SLICE || k == types::CTY_STRREF) { return "%slice"; }
+    if (k == types::CTY_NDVIEW) {
+        let mut s: str::String = str::String::make();
+        s.push("%ndview");
+        s.push_i64(types::ndview_rank(&e.c.types, id) as i64);
+        return s.as_str();
+    }
     if (k == types::CTY_REF || k == types::CTY_MUTREF || k == types::CTY_HEAP
         || k == types::CTY_PTR || k == types::CTY_MUTPTR || k == types::CTY_FN) {
         return "ptr";
@@ -260,7 +266,7 @@ export fn zero_of(e: &mut Emitter, id: i32) -> &str {
     let k = types::type_kind(&e.c.types, id);
     if (k == types::CTY_STRUCT || k == types::CTY_ENUM
         || k == types::CTY_ARRAY || k == types::CTY_SLICE
-        || k == types::CTY_STRREF) { return "zeroinitializer"; }
+        || k == types::CTY_NDVIEW || k == types::CTY_STRREF) { return "zeroinitializer"; }
     if (k == types::CTY_REF || k == types::CTY_MUTREF || k == types::CTY_HEAP
         || k == types::CTY_PTR || k == types::CTY_MUTPTR || k == types::CTY_FN) {
         return "null";
@@ -273,7 +279,7 @@ export fn is_aggregate(e: &mut Emitter, id: i32) -> bool {
     let k = types::type_kind(&e.c.types, id);
     return k == types::CTY_STRUCT || k == types::CTY_ENUM
         || k == types::CTY_ARRAY || k == types::CTY_SLICE
-        || k == types::CTY_STRREF;
+        || k == types::CTY_NDVIEW || k == types::CTY_STRREF;
 }
 
 // The node's resolved type, with the same fallback harmony-base uses.

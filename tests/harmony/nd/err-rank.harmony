@@ -1,0 +1,5 @@
+// WANT: TYPE-04
+fn main() -> i32 {
+    let a: [i32; 2, 3, 4] = [0; 2, 3, 4];
+    return a[0, 1];
+}

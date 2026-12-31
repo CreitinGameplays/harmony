@@ -211,7 +211,7 @@ fn parse_type_core(p: &mut pctx::Parser) -> i32 {
         return h;
     }
 
-    // Array `[T; N]` or slice `[T]`
+    // Array `[T; N]` / `[T; N, M, ...]` or slice `[T]`
     if (pctx::at(&*p, token::TokKind::LBracket)) {
         pctx::advance(p);
         let h = pctx::node_at(p, node::AST_TYPE_SLICE, start);
@@ -222,9 +222,19 @@ fn parse_type_core(p: &mut pctx::Parser) -> i32 {
             let mut n = node::get(&*p.nodes, h);
             n.kind = node::AST_TYPE_ARRAY;
             node::put(p.nodes, h, n);
+            // The dimension list: the first dimension stays in `b` (the
+            // classic 1-D layout, so old AST dumps are unchanged) and any
+            // further dimensions go in `kids`, in order. An `_` dimension
+            // (only behind `&` or `Heap`) parses as the path `_`.
             let len = parse_expr(p);
             if (len < 0) { return -1; }
             node::set_b(p.nodes, h, len);
+            while (pctx::eat(p, token::TokKind::Comma)) {
+                if (pctx::at(&*p, token::TokKind::RBracket)) { break; }
+                let d = parse_expr(p);
+                if (d < 0) { return -1; }
+                node::push_kid(p.nodes, h, d);
+            }
         }
         if (!pctx::expect(p, token::TokKind::RBracket, "add `]` to close the type")) {
             return -1;
@@ -787,12 +797,21 @@ fn parse_postfix(p: &mut pctx::Parser) -> i32 {
             let en = node::get(&*p.nodes, e);
             let start = en.start;
             pctx::advance(p);
+            // One or more index arguments: the first stays in `b` (the
+            // classic 1-D layout) and any further indices — `a[i, j, k]` —
+            // go in `kids`, in order. A range argument is a `..` binary.
             let idx = parse_expr(p);
             if (idx < 0) { return -1; }
-            pctx::expect(p, token::TokKind::RBracket, "add `]` to close the index");
             let h = pctx::node_at(p, node::AST_INDEX, start);
             node::set_a(p.nodes, h, e);
             node::set_b(p.nodes, h, idx);
+            while (pctx::eat(p, token::TokKind::Comma)) {
+                if (pctx::at(&*p, token::TokKind::RBracket)) { break; }
+                let more = parse_expr(p);
+                if (more < 0) { return -1; }
+                node::push_kid(p.nodes, h, more);
+            }
+            pctx::expect(p, token::TokKind::RBracket, "add `]` to close the index");
             pctx::end_at(p, h, pctx::prev(&*p).end);
             e = h;
             continue;
@@ -1116,7 +1135,7 @@ fn parse_paren(p: &mut pctx::Parser) -> i32 {
     return e;
 }
 
-// [a, b, c] or [v; n]; an empty `[]` is an empty array literal.
+// [a, b, c], [v; n], or [v; n, m, ...]; an empty `[]` is an empty array literal.
 fn parse_array_lit(p: &mut pctx::Parser) -> i32 {
     let start = pctx::cur(&*p).start;
     pctx::advance(p);   // [
@@ -1132,6 +1151,14 @@ fn parse_array_lit(p: &mut pctx::Parser) -> i32 {
         if (cnt < 0) { return -1; }
         node::set_a(p.nodes, h, first);
         node::set_b(p.nodes, h, cnt);
+        // Further dimensions of a repeat literal (`[v; 2, 3]`): like the
+        // type form, the first stays in `b` and the rest go in `kids`.
+        while (pctx::eat(p, token::TokKind::Comma)) {
+            if (pctx::at(&*p, token::TokKind::RBracket)) { break; }
+            let d = parse_expr(p);
+            if (d < 0) { return -1; }
+            node::push_kid(p.nodes, h, d);
+        }
         pctx::expect(p, token::TokKind::RBracket, "add `]` to close the array");
         pctx::end_at(p, h, pctx::prev(&*p).end);
         return h;

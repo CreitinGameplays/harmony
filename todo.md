@@ -1048,6 +1048,13 @@ and (c) treat the latest compiler release as the next seed.
     unrolling/spread, caller-origin provenance, and the depth limit.
     `MACRO-01..04` and `NAME-01`/`NAME-03` cover the rejections, and
     `tests/harmony/macro.sh` (79 checks) is wired into `make test`.
+  - N-dimensional arrays, views, and `nd::NdVec<T>`: `[T; d0, d1, ...]`
+    fixed row-major arrays, `Heap<[T; _, ...]>` runtime dimensions,
+    `&[T; _, ...]` views with `{ptr, dims, strides}`, per-axis indexing and
+    bounds traps, slicing/strided sub-views, `rank`/`dim`/`shape`/`len`/
+    `view`/`view_mut`/`as_flat`, row-major iteration, and the library
+    `NdVec<T>` over one flat `Vec<T>` (`library/std/nd.hr`).
+    `tests/harmony/nd.sh` is wired into `make test`.
   - Editor grammar (Zed / tree-sitter): syntax highlight now covers all v1
     forms — including the `fn(Params) -> Ret` type and `abilities` blocks —
     and the macro tokens. `~/tree-sitter-harmony` and the

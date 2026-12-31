@@ -1,0 +1,7 @@
+// WANT: MUT-03
+fn main() -> i32 {
+    let a: [i32; 2, 2] = [[1, 2], [3, 4]];
+    let v: &mut [i32; _, _] = &mut a;
+    v[0, 0] = 1;
+    return 0;
+}

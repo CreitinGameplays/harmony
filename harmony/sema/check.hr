@@ -88,6 +88,11 @@ export struct Checker {
     exp_result: i32;
     exp_expected: i32;
     exp_target: i32;
+    // N-D arrays: `_[...]` dimensions are only legal behind `&`/`Heap`, and
+    // runtime repeat dimensions only inside `heap(...)`. These counters scope
+    // the two permissions while resolving/checking the inner node.
+    nd_unknown_ty: i32;
+    heap_depth: i32;
 }
 
 export fn make(nodes: node::Nodes, path: &str) -> Checker {
@@ -128,6 +133,8 @@ export fn make(nodes: node::Nodes, path: &str) -> Checker {
         .exp_result = 0,
         .exp_expected = 0,
         .exp_target = -1,
+        .nd_unknown_ty = 0,
+        .heap_depth = 0,
     };
     types::reset(&mut c.types);
     return c;
@@ -538,6 +545,18 @@ fn coercible(c: &mut Checker, want: i32, got: i32) -> bool {
     if (wk == types::CTY_PTR && gk == types::CTY_MUTPTR) {
         return types::eq(types::elem(&c.types, want), types::elem(&c.types, got), &c.types);
     }
+    // A fixed array (or array literal) passed where a slice is expected
+    // borrows as a whole contiguous slice: `f([1, 2, 3])` for `f(&[T])`.
+    if (wk == types::CTY_SLICE && gk == types::CTY_ARRAY
+        && types::eq(types::elem(&c.types, want), types::nd_leaf(&c.types, got), &c.types)) {
+        return true;
+    }
+    // A mutable N-D view downgrades to a shared one, like slices.
+    if (wk == types::CTY_NDVIEW && gk == types::CTY_NDVIEW
+        && types::ndview_mut(&c.types, want) == 0 && types::ndview_mut(&c.types, got) != 0
+        && types::ndview_rank(&c.types, want) == types::ndview_rank(&c.types, got)) {
+        return types::eq(types::elem(&c.types, want), types::elem(&c.types, got), &c.types);
+    }
     return false;
 }
 
@@ -893,6 +912,7 @@ fn copy_visit(c: &Checker, ty: i32, seen: &mut vec::Vec<i32>) -> bool {
     }
     let k = types::type_kind(&c.types, ty);
     if (k == types::CTY_REF || k == types::CTY_STRREF || k == types::CTY_SLICE
+        || k == types::CTY_NDVIEW
         || k == types::CTY_PTR || k == types::CTY_MUTPTR || k == types::CTY_FN) {
         return true;
     }
@@ -938,6 +958,7 @@ fn drop_visit(c: &Checker, ty: i32, seen: &mut vec::Vec<i32>) -> bool {
     }
     let k = types::type_kind(&c.types, ty);
     if (k == types::CTY_REF || k == types::CTY_STRREF || k == types::CTY_SLICE
+        || k == types::CTY_NDVIEW
         || k == types::CTY_PTR || k == types::CTY_MUTPTR || k == types::CTY_MUTREF
         || k == types::CTY_FN) {
         return false;
@@ -1100,6 +1121,112 @@ fn decl_fn_type(c: &mut Checker, decl: i32) -> i32 {
     return make_fn_type(c, f.ty, &params);
 }
 
+// ---- N-D array helpers ----------------------------------------------------
+//
+// A multi-dimension array type `[T; d0, d1, ...]` is stored as nested 1-D
+// arrays (outermost dimension first), which is exactly the flat row-major
+// layout multi-indexing computes against. A `_` dimension has length -1 and
+// is only legal behind `&` (an ND view) or `Heap<...>`.
+
+fn dim_is_unknown(c: &Checker, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&c.nodes, h);
+    return n.kind == node::AST_PATH && n.sval == "_";
+}
+
+fn dim_is_const(c: &Checker, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&c.nodes, h);
+    if (n.kind == node::AST_INT_LIT) { return true; }
+    if (n.kind == node::AST_PATH && n.sval != "") {
+        let sym = lookup(c, n.sval);
+        if (sym >= 0 && sym_kind(c, sym) == SK_CONST) { return true; }
+    }
+    if (n.kind == node::AST_UNARY && n.a >= 0) { return dim_is_const(c, n.a); }
+    return false;
+}
+
+// The dimension nodes of an array type/literal: `b` first, then `kids`.
+fn dim_nodes(c: &Checker, n: &node::Node) -> vec::Vec<i32> {
+    let mut out: vec::Vec<i32> = vec::Vec<i32>::make();
+    if (n.b >= 0) { out.push(n.b); }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { out.push(*n.kids.get(i)); i += 1; }
+    return out;
+}
+
+fn nd_dim_name(v: i32) -> str::String {
+    let mut s: str::String = str::String::make();
+    if (v < 0) { s.push("_"); }
+    else { s.push_i64(v as i64); }
+    return s;
+}
+
+fn make_nd_array_type(c: &mut Checker, leaf: i32, dims: &vec::Vec<i32>) -> i32 {
+    // Each nesting level gets its own suffix name (`[T; 5]`, `[T; 5, 5]`) so
+    // diagnostics name the level they mean.
+    let mut ty: i32 = leaf;
+    let mut k: usize = dims.len();
+    while (k > 0) {
+        k -= 1;
+        let mut name: str::String = str::String::make();
+        name.push("[");
+        name.push(types::tname(&c.types, leaf));
+        name.push("; ");
+        let mut i: usize = k;
+        while (i < dims.len()) {
+            if (i > k) { name.push(", "); }
+            let d = nd_dim_name(*dims.get(i));
+            name.push(d.as_str());
+            i += 1;
+        }
+        name.push("]");
+        ty = types::new_type(&mut c.types, types::CTY_ARRAY, name.as_str(), ty, *dims.get(k));
+    }
+    return ty;
+}
+
+fn make_ndview_type(c: &mut Checker, leaf: i32, rank: i32, is_mut: i32) -> i32 {
+    let mut name: str::String = str::String::make();
+    if (is_mut != 0) { name.push("&mut ["); }
+    else { name.push("&["); }
+    name.push(types::tname(&c.types, leaf));
+    name.push("; ");
+    let mut i: i32 = 0;
+    while (i < rank) {
+        if (i > 0) { name.push(", "); }
+        name.push("_");
+        i += 1;
+    }
+    name.push("]");
+    return types::new_type(&mut c.types, types::CTY_NDVIEW, name.as_str(), leaf,
+                           rank * 2 + is_mut);
+}
+
+fn is_ndvec_ty(c: &Checker, ty: i32) -> bool {
+    let base = instance_base(c, ty);
+    // Imported generic types carry a module prefix (`nd::NdVec`); compare
+    // only the final path segment.
+    let b = base.as_bytes();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while (i + 1 < base.len()) {
+        if (b[i] == 58u8 && b[i + 1] == 58u8) { start = i + 2; }
+        i += 1;
+    }
+    return &base[start..base.len()] == "NdVec";
+}
+
+fn ndvec_leaf(c: &Checker, ty: i32) -> i32 {
+    let buf = types::find_member(&c.types, ty, "buf");
+    if (buf >= 0) {
+        let bt = types::member_type(&c.types, ty, buf);
+        let el = types::elem(&c.types, bt);
+        if (el > 0) { return el; }
+    }
+    return types::nd_leaf(&c.types, ty);
+}
+
 // Resolve a type node to a type id. `cache` stamps Node.ty so repeated uses
 // (and recursive types) stay cheap.
 export fn resolve_type(c: &mut Checker, h: i32) -> i32 {
@@ -1133,8 +1260,18 @@ export fn resolve_type(c: &mut Checker, h: i32) -> i32 {
             set_ty(c, h, result);
             return result;
         }
+        // `&[T; _, _]` is an N-D view, not a reference to an unsized array.
+        let saved_nd = c.nd_unknown_ty;
+        c.nd_unknown_ty = 1;
         let inner = resolve_type(c, n.a);
+        c.nd_unknown_ty = saved_nd;
         if (inner != types::TY_INVALID) {
+            if (types::nd_has_unknown(&c.types, inner)) {
+                result = make_ndview_type(c, types::nd_leaf(&c.types, inner),
+                                          types::nd_rank(&c.types, inner), n.ival as i32);
+                set_ty(c, h, result);
+                return result;
+            }
             // §20.1: a reference to a fat reference collapses to the fat pair.
             // Without this, `Vec<&str>::get` expects `&&str` while its body
             // (which borrows a returned `&str`) produces `&str`.
@@ -1176,15 +1313,30 @@ export fn resolve_type(c: &mut Checker, h: i32) -> i32 {
         }
     } else if (k == node::AST_TYPE_ARRAY) {
         let inner = resolve_type(c, n.a);
-        let len = const_int(c, n.b);
         if (inner != types::TY_INVALID) {
-            let mut s: str::String = str::String::make();
-            s.push("[");
-            s.push(types::tname(&c.types, inner));
-            s.push("; ");
-            s.push_u64(len as u64);
-            s.push("]");
-            result = types::new_type(&mut c.types, types::CTY_ARRAY, s.as_str(), inner, len);
+            // Each dimension is a compile-time constant, or `_` (runtime size,
+            // only behind `&` or `Heap<...>`). Dimensions fold outside-in.
+            let dims = dim_nodes(&*c, &n);
+            let mut vals: vec::Vec<i32> = vec::Vec<i32>::make();
+            let mut i: usize = 0;
+            while (i < dims.len()) {
+                let dh = *dims.get(i);
+                if (dim_is_unknown(&*c, dh)) {
+                    if (c.nd_unknown_ty == 0) {
+                        add_diag(c, "TYPE-05", "a `_` dimension needs a view or heap",
+                                 "Write `&[T; _, _]` for a view or `Heap<[T; _, _]>` for owned storage.", dh);
+                    }
+                    vals.push(-1);
+                } else if (dim_is_const(&*c, dh)) {
+                    vals.push(const_int(c, dh));
+                } else {
+                    add_diag(c, "TYPE-05", "array dimensions must be constants",
+                             "Use a literal or a `const` name, or `_` behind `&`/`Heap`.", dh);
+                    vals.push(-1);
+                }
+                i += 1;
+            }
+            result = make_nd_array_type(c, inner, &vals);
         }
     } else if (k == node::AST_TYPE_NAME) {
         result = resolve_type_name(c, h, &n);
@@ -1220,7 +1372,10 @@ fn resolve_type_name(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
             err_unknown(c, h, "Heap", true);
             return types::TY_INVALID;
         }
+        let saved_nd = c.nd_unknown_ty;
+        c.nd_unknown_ty = 1;
         let inner = resolve_type(c, *n.kids.get(0));
+        c.nd_unknown_ty = saved_nd;
         if (inner == types::TY_INVALID) { return types::TY_INVALID; }
         return types::new_type(&mut c.types, types::CTY_HEAP,
             concat3("heap ", types::tname(&c.types, inner), ""), inner, 0);
@@ -1404,9 +1559,16 @@ fn subst_type(c: &mut Checker, h: i32, params: &node::Node, args: &vec::Vec<i32>
     if (n.kind == node::AST_TYPE_ARRAY) {
         let inner = subst_type(c, n.a, params, args);
         if (inner == types::TY_INVALID) { return types::TY_INVALID; }
-        let len = const_int(c, n.b);
-        return types::new_type(&mut c.types, types::CTY_ARRAY,
-            types::tname(&c.types, inner), inner, len);
+        let dims = dim_nodes(&*c, &n);
+        let mut vals: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut i: usize = 0;
+        while (i < dims.len()) {
+            let dh = *dims.get(i);
+            if (dim_is_unknown(&*c, dh)) { vals.push(-1); }
+            else { vals.push(const_int(c, dh)); }
+            i += 1;
+        }
+        return make_nd_array_type(c, inner, &vals);
     }
     // Fall back to ordinary resolution (works for concrete names).
     return resolve_type(c, h);
@@ -1655,16 +1817,25 @@ fn instantiate_type(c: &mut Checker, ti: i32, at: i32, args: &vec::Vec<i32>) -> 
             let mut pt: i32 = types::TY_UNIT;
             if (m.kids.len() > 0) {
                 pt = types::new_named(&mut c.types, types::CTY_STRUCT, m.sval, *members.get(i));
+                // Resolve every field type FIRST: `subst_type` may instantiate
+                // a generic type, and its members would interleave with ours
+                // in the shared member table.
+                let mut fts: vec::Vec<i32> = vec::Vec<i32>::make();
                 let mut j: usize = 0;
                 while (j < m.kids.len()) {
                     let ft = subst_type(c, *m.kids.get(j), &params, &concrete);
                     let mut use_ft: i32 = ft;
                     if (use_ft == types::TY_INVALID) { use_ft = types::TY_I32; }
+                    fts.push(use_ft);
+                    j += 1;
+                }
+                j = 0;
+                while (j < m.kids.len()) {
                     let mut fname: &str = "";
                     if ((m.ival & 1) != 0 && j < m.kids2.len()) {
                         fname = node::get(&c.nodes, *m.kids2.get(j)).sval;
                     }
-                    types::add_member(&mut c.types, pt, fname, use_ft);
+                    types::add_member(&mut c.types, pt, fname, *fts.get(j));
                     j += 1;
                 }
             }
@@ -1678,12 +1849,22 @@ fn instantiate_type(c: &mut Checker, ti: i32, at: i32, args: &vec::Vec<i32>) -> 
             i += 1;
         }
     } else {
+        // Same reason as the enum payloads above: resolve all field types
+        // before adding any member so nested generic instances do not split
+        // this struct's contiguous member list.
+        let mut fts: vec::Vec<i32> = vec::Vec<i32>::make();
         i = 0;
         while (i < members.len()) {
             let m = node::get(&c.nodes, *members.get(i));
             let mut ft = subst_type(c, m.a, &params, &concrete);
             if (ft == types::TY_INVALID) { ft = types::TY_I32; }
-            types::add_member(&mut c.types, inst, m.sval, ft);
+            fts.push(ft);
+            i += 1;
+        }
+        i = 0;
+        while (i < members.len()) {
+            let m = node::get(&c.nodes, *members.get(i));
+            types::add_member(&mut c.types, inst, m.sval, *fts.get(i));
             i += 1;
         }
     }
@@ -2135,9 +2316,152 @@ fn check_field(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
     return types::member_type(&c.types, bt, fi);
 }
 
+fn index_arg_is_range(c: &Checker, h: i32) -> bool {
+    if (h < 0) { return false; }
+    let n = node::get(&c.nodes, h);
+    return n.kind == node::AST_BINARY && (n.sval == ".." || n.sval == "..=");
+}
+
+fn check_index_arg_int(c: &mut Checker, h: i32) -> bool {
+    let t = check_expr(c, h);
+    if (t == types::TY_INVALID) { return false; }
+    if (!types::is_integer(t) && !types::is_untyped_lit(t)) {
+        mismatch(c, h, types::TY_USIZE, t, "index");
+        return false;
+    }
+    return true;
+}
+
+fn check_index_arg_range(c: &mut Checker, h: i32) -> bool {
+    let rn = node::get(&c.nodes, h);
+    if (rn.a >= 0) {
+        let lo = check_expr(c, rn.a);
+        if (lo != types::TY_INVALID && !types::is_integer(lo) && !types::is_untyped_lit(lo)) {
+            mismatch(c, rn.a, types::TY_ISIZE, lo, "slice start");
+            return false;
+        }
+        stamp_lits(c, rn.a, types::TY_ISIZE);
+    }
+    if (rn.b >= 0) {
+        let hi = check_expr(c, rn.b);
+        if (hi != types::TY_INVALID && !types::is_integer(hi) && !types::is_untyped_lit(hi)) {
+            mismatch(c, rn.b, types::TY_ISIZE, hi, "slice end");
+            return false;
+        }
+        stamp_lits(c, rn.b, types::TY_ISIZE);
+    }
+    return true;
+}
+
+// N-D indexing. Returns -1 when this is not an N-D index (the classic 1-D
+// path below handles it), TY_INVALID on error, else the result type.
+// Multi-index `a[i, j]` requires exactly rank arguments: fixed indices drop
+// their dimension, ranges keep it (a view). A rank-1 ND view result that is
+// a contiguous last-axis suffix collapses to the plain slice type.
+fn check_index_nd(c: &mut Checker, h: i32, n: &node::Node, base: i32) -> i32 {
+    let mut idxs: vec::Vec<i32> = vec::Vec<i32>::make();
+    if (n.b >= 0) { idxs.push(n.b); }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { idxs.push(*n.kids.get(i)); i += 1; }
+    let multi = n.kids.len() > 0;
+    let mut any_range = false;
+    i = 0;
+    while (i < idxs.len()) {
+        if (index_arg_is_range(&*c, *idxs.get(i))) { any_range = true; }
+        i += 1;
+    }
+    let is_view = types::is_ndview(&c.types, base);
+    let under = deref_all(&*c, base);
+    // NdVec<T>: multi-index (runtime rank) or one slice of indices.
+    if (is_ndvec_ty(&*c, under)) {
+        let leaf = ndvec_leaf(&*c, under);
+        if (idxs.len() == 1 && !any_range) {
+            // Encourage `t[&[i, j, ...]]` to become a `&[usize]` slice: give
+            // the index expression a slice expectation so an array literal or
+            // borrow gets element-stamped and represented as a fat pair.
+            let saved_e = c.expected;
+            c.expected = types::new_type(&mut c.types, types::CTY_SLICE,
+                                         "[usize]", types::TY_USIZE, 0);
+            let at = check_expr(c, *idxs.get(0));
+            c.expected = saved_e;
+            if (at == types::TY_INVALID) { return at; }
+            let au = deref_all(&*c, at);
+            if (types::is_slice(&c.types, au) || types::is_array(&c.types, au)) {
+                return leaf;   // the slice-of-indices form
+            }
+            if (!types::is_integer(at) && !types::is_untyped_lit(at)) {
+                mismatch(c, *idxs.get(0), types::TY_USIZE, at, "index");
+                return types::TY_INVALID;
+            }
+            return leaf;
+        }
+        if (any_range) {
+            add_diag(c, "TYPE-05", "cannot slice an NdVec directly",
+                     "Borrow a view first: `&grid[0..2, ..]`, or index every axis.", h);
+            return types::TY_INVALID;
+        }
+        i = 0;
+        while (i < idxs.len()) {
+            if (!check_index_arg_int(c, *idxs.get(i))) { return types::TY_INVALID; }
+            i += 1;
+        }
+        return leaf;
+    }
+    if (!is_view && !types::is_array(&c.types, under)) {
+        if (multi && types::is_slice(&c.types, under)) {
+            add_diag(c, "TYPE-04", "wrong number of indices",
+                     "A 1-D slice takes one index (or one range).", h);
+            return types::TY_INVALID;
+        }
+        return -1;
+    }
+    if (!is_view && !multi && !any_range) { return -1; }   // classic nested indexing
+    let rank = types::nd_rank(&c.types, base);
+    let leaf = types::nd_leaf(&c.types, base);
+    if ((idxs.len() as i32) != rank) {
+        let mut s: str::String = str::String::make();
+        s.push("this value has ");
+        s.push_i64(rank as i64);
+        s.push(" dimension(s), so it takes ");
+        s.push_i64(rank as i64);
+        s.push(" index argument(s); this index has ");
+        s.push_i64(idxs.len() as i64);
+        add_diag(c, "TYPE-04", "wrong number of indices", s.as_str(), h);
+        return types::TY_INVALID;
+    }
+    let mut kept: i32 = 0;
+    let mut kept_axis: i32 = -1;
+    i = 0;
+    while (i < idxs.len()) {
+        let ah = *idxs.get(i);
+        if (index_arg_is_range(&*c, ah)) {
+            kept += 1;
+            kept_axis = i as i32;
+            if (!check_index_arg_range(c, ah)) { return types::TY_INVALID; }
+        } else if (!check_index_arg_int(c, ah)) {
+            return types::TY_INVALID;
+        }
+        i += 1;
+    }
+    if (kept == 0) { return leaf; }
+    // Mutability follows the base: a heap or &mut view yields a mutable view.
+    let mut is_mut: i32 = 0;
+    if (is_view && types::ndview_mut(&c.types, base) != 0) { is_mut = 1; }
+    if (types::type_kind(&c.types, base) == types::CTY_MUTREF) { is_mut = 1; }
+    if (types::is_heap(&c.types, base)) { is_mut = 1; }
+    // A contiguous suffix of a fixed array is a plain 1-D slice.
+    if (kept == 1 && kept_axis == rank - 1 && !is_view
+        && !types::nd_has_unknown(&c.types, under)) {
+        return types::new_type(&mut c.types, types::CTY_SLICE, "[T]", leaf, is_mut);
+    }
+    return make_ndview_type(c, leaf, kept, is_mut);
+}
+
 fn check_index(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
     let base = check_expr(c, n.a);
     if (base == types::TY_INVALID) { return base; }
+    let nd = check_index_nd(c, h, n, base);
+    if (nd != -1) { return nd; }
     // A range index `a[lo..hi]` (n.b is the index expression).
     let mut is_range = false;
     let mut rn = node::get(&c.nodes, n.a);   // placeholder, unused
@@ -2262,12 +2586,32 @@ fn check_args(c: &mut Checker, at: i32, fname: &str, fn_h: i32,
         let pt = node::get(&c.nodes, p).ty;
         let saved = c.expected;
         if (pt != types::TY_INVALID) { c.expected = pt; }
-        let mut a_t = check_expr(c, *args.get(i));
+        let arg_h = *args.get(i);
+        let mut a_t = check_expr(c, arg_h);
         c.expected = saved;
+        let mut wrapped = false;
         if (a_t != types::TY_INVALID && pt != types::TY_INVALID && !coercible(c, pt, a_t)) {
-            mismatch(c, *args.get(i), pt, a_t, "argument");
+            mismatch(c, arg_h, pt, a_t, "argument");
+        } else if (a_t != types::TY_INVALID && pt != types::TY_INVALID
+                   && types::type_kind(&c.types, pt) == types::CTY_SLICE
+                   && types::is_array(&c.types, a_t)) {
+            // A value array in a slice position is auto-borrowed into a
+            // contiguous slice: wrap the argument in a synthetic borrow so
+            // codegen builds the `%slice` pair.
+            let bh = node::new_node(&mut c.nodes, node::AST_BORROW);
+            node::set_a(&mut c.nodes, bh, arg_h);
+            let mut m: i64 = 0;
+            if (c.types.entries.get(pt as usize).b == 1) { m = 1; }
+            node::set_ival(&mut c.nodes, bh, m);
+            set_ty(c, bh, pt);
+            let mut cn = node::get(&c.nodes, at);
+            if (i < cn.kids.len()) {
+                cn.kids.set(i, bh);
+                node::put(&mut c.nodes, at, cn);
+            }
+            wrapped = true;
         }
-        stamp_lits(c, *args.get(i), pt);
+        if (!wrapped) { stamp_lits(c, arg_h, pt); }
         i += 1;
     }
 }
@@ -2637,9 +2981,187 @@ fn heap_assoc(c: &mut Checker, at: i32, mname: &str, args: &vec::Vec<i32>) -> i3
 }
 
 // `recv.name(args)` — a method call, with the receiver supplying `self`.
+// The N-D receiver kind for the built-in dimension methods: 1 = array (or a
+// heap of one), 2 = ND view, 4 = NdVec, 0 = not an N-D receiver. The heap
+// distinction only matters for mutability, which is read off recv_ty itself.
+fn nd_method_kind(c: &Checker, recv_ty: i32) -> i32 {
+    if (types::is_ndview(&c.types, recv_ty)) { return 2; }
+    let u = deref_all(c, recv_ty);
+    if (types::is_ndview(&c.types, u)) { return 2; }
+    if (is_ndvec_ty(c, u)) { return 4; }
+    if (types::is_array(&c.types, u)) { return 1; }
+    return 0;
+}
+
+fn nd_under_ty(c: &Checker, recv_ty: i32) -> i32 {
+    if (types::is_ndview(&c.types, recv_ty)) { return recv_ty; }
+    return deref_all(c, recv_ty);
+}
+
+fn recv_is_mut(c: &Checker, recv_h: i32, recv_ty: i32) -> bool {
+    if (types::type_kind(&c.types, recv_ty) == types::CTY_MUTREF) { return true; }
+    if (types::is_heap(&c.types, recv_ty)) { return true; }
+    if (types::is_ndview(&c.types, recv_ty) && types::ndview_mut(&c.types, recv_ty) != 0) { return true; }
+    if (recv_h < 0) { return false; }
+    let n = node::get(&c.nodes, recv_h);
+    if (n.kind == node::AST_PATH) {
+        let sym = lookup(c, n.sval);
+        return sym >= 0 && c.syms.get(sym as usize).mutbl != 0;
+    }
+    if (n.kind == node::AST_FIELD_ACC || n.kind == node::AST_INDEX) {
+        return recv_is_mut(c, n.a, node::get(&c.nodes, n.a).ty);
+    }
+    return false;
+}
+
 fn method_call(c: &mut Checker, at: i32, recv_h: i32, recv_ty: i32,
                name: &str, args: &vec::Vec<i32>) -> i32 {
     let rt = deref_all(&*c, recv_ty);
+    // Built-in integer `min`/`max` (markers 29/30).
+    if ((name == "min" || name == "max") && args.len() == 1
+        && types::is_integer(recv_ty)) {
+        let at2 = check_expr(c, *args.get(0));
+        if (at2 != types::TY_INVALID && !coercible(c, recv_ty, at2)) {
+            mismatch(c, *args.get(0), recv_ty, at2, "comparison argument");
+        }
+        stamp_lits(c, *args.get(0), recv_ty);
+        let mut mk: i64 = 30;
+        if (name == "min") { mk = 29; }
+        node::set_ival(&mut c.nodes, at, mk);
+        return recv_ty;
+    }
+    // Built-in N-D dimension methods on arrays, ND views, heap arrays, and
+    // NdVec. Markers 21..28 are lowered in codegen's method_call.
+    let ndk = nd_method_kind(&*c, recv_ty);
+    if (ndk != 0) {
+        let under = nd_under_ty(&*c, recv_ty);
+        let leaf = ndvec_leaf(&*c, under);
+        let rank = types::nd_rank(&c.types, under);
+        if (name == "rank" && args.len() == 0) {
+            node::set_ival(&mut c.nodes, at, 22);
+            return types::TY_USIZE;
+        }
+        if (name == "len" && args.len() == 0) {
+            node::set_ival(&mut c.nodes, at, 23);
+            return types::TY_USIZE;
+        }
+        if (name == "dim" && args.len() == 1) {
+            let at2 = check_expr(c, *args.get(0));
+            if (!types::is_integer(at2) && !types::is_untyped_lit(at2)) {
+                mismatch(c, *args.get(0), types::TY_USIZE, at2, "axis");
+            }
+            stamp_lits(c, *args.get(0), types::TY_USIZE);
+            node::set_ival(&mut c.nodes, at, 21);
+            return types::TY_USIZE;
+        }
+        if (name == "shape" && args.len() == 0) {
+            node::set_ival(&mut c.nodes, at, 24);
+            if (ndk == 4) {
+                return types::new_type(&mut c.types, types::CTY_SLICE, "[usize]", types::TY_USIZE, 0);
+            }
+            let mut dims: vec::Vec<i32> = vec::Vec<i32>::make();
+            dims.push(rank);
+            return make_nd_array_type(c, types::TY_USIZE, &dims);
+        }
+        if (name == "view" && args.len() == 0) {
+            node::set_ival(&mut c.nodes, at, 25);
+            if (ndk == 4) {
+                if (types::is_ndview(&c.types, c.expected)) {
+                    return make_ndview_type(c, leaf, types::ndview_rank(&c.types, c.expected), 0);
+                }
+                add_diag(c, "TYPE-05", "an NdVec view needs a ranked type",
+                         "Annotate it: `let v: &[T; _, _] = grid.view();`.", at);
+                return types::TY_INVALID;
+            }
+            return make_ndview_type(c, leaf, rank, 0);
+        }
+        if (name == "view_mut" && args.len() == 0) {
+            node::set_ival(&mut c.nodes, at, 26);
+            if (!recv_is_mut(&*c, recv_h, recv_ty)) {
+                add_diag(c, "MUT-03", "mutable view of an immutable value",
+                         "Declare the value `mut`, or borrow it mutably first.", at);
+            }
+            if (ndk == 4) {
+                if (types::is_ndview(&c.types, c.expected)) {
+                    return make_ndview_type(c, leaf, types::ndview_rank(&c.types, c.expected), 1);
+                }
+                add_diag(c, "TYPE-05", "an NdVec view needs a ranked type",
+                         "Annotate it: `let v: &mut [T; _, _] = grid.view_mut();`.", at);
+                return types::TY_INVALID;
+            }
+            return make_ndview_type(c, leaf, rank, 1);
+        }
+        if (name == "as_flat" && args.len() == 0) {
+            node::set_ival(&mut c.nodes, at, 27);
+            let sty = types::new_type(&mut c.types, types::CTY_SLICE, "[T]", leaf, 0);
+            let ti = find_gen_ty(&*c, "Maybe");
+            if (ti < 0) { return types::TY_INVALID; }
+            let argn = ty_to_ast_h(c, sty);
+            let mut targs: vec::Vec<i32> = vec::Vec<i32>::make();
+            targs.push(argn);
+            return instantiate_type(c, ti, at, &targs);
+        }
+        if (name == "axis" && args.len() == 1) {
+            let at2 = check_expr(c, *args.get(0));
+            if (!types::is_integer(at2) && !types::is_untyped_lit(at2)) {
+                mismatch(c, *args.get(0), types::TY_USIZE, at2, "axis");
+            }
+            stamp_lits(c, *args.get(0), types::TY_USIZE);
+            node::set_ival(&mut c.nodes, at, 28);
+            let mut r: i32 = rank;
+            if (ndk == 4) {
+                if (types::is_ndview(&c.types, c.expected)) {
+                    r = types::ndview_rank(&c.types, c.expected) + 1;
+                } else {
+                    add_diag(c, "TYPE-05", "an NdVec axis view needs a ranked type",
+                             "Annotate it: `let rows: &[T; _] = grid.axis(0);`.", at);
+                    return types::TY_INVALID;
+                }
+            }
+            if (r < 2) {
+                add_diag(c, "TYPE-05", "axis() needs at least two dimensions",
+                         "Dropping the only dimension leaves a scalar, not a view.", at);
+                return types::TY_INVALID;
+            }
+            let mut is_mut: i32 = 0;
+            if (recv_is_mut(&*c, recv_h, recv_ty)) { is_mut = 1; }
+            if (types::is_ndview(&c.types, recv_ty) && types::ndview_mut(&c.types, recv_ty) != 0) { is_mut = 1; }
+            return make_ndview_type(c, leaf, r - 1, is_mut);
+        }
+        if (name == "split_axis_mut" && args.len() == 2) {
+            // `view.split_axis_mut(axis, at)` -> two non-overlapping mutable
+            // sub-views as a two-element array (there are no tuples).
+            node::set_ival(&mut c.nodes, at, 32);
+            let a0 = check_expr(c, *args.get(0));
+            if (!types::is_integer(a0) && !types::is_untyped_lit(a0)) {
+                mismatch(c, *args.get(0), types::TY_USIZE, a0, "axis");
+            }
+            stamp_lits(c, *args.get(0), types::TY_USIZE);
+            let a1 = check_expr(c, *args.get(1));
+            if (!types::is_integer(a1) && !types::is_untyped_lit(a1)) {
+                mismatch(c, *args.get(1), types::TY_USIZE, a1, "split index");
+            }
+            stamp_lits(c, *args.get(1), types::TY_USIZE);
+            if (ndk == 4) {
+                add_diag(c, "TYPE-05", "split_axis_mut needs a ranked view",
+                         "Borrow a view first: `let v: &mut [T; _, _] = grid.view_mut();`.", at);
+                return types::TY_INVALID;
+            }
+            if (!recv_is_mut(&*c, recv_h, recv_ty)) {
+                add_diag(c, "MUT-03", "split_axis_mut needs a mutable view",
+                         "Declare the value `mut`, or borrow it as `&mut`.", at);
+            }
+            if (rank < 1) {
+                add_diag(c, "TYPE-05", "split_axis_mut needs a dimension",
+                         "A scalar has no axis to split.", at);
+                return types::TY_INVALID;
+            }
+            let vt = make_ndview_type(c, leaf, rank, 1);
+            let mut dims: vec::Vec<i32> = vec::Vec<i32>::make();
+            dims.push(2);
+            return make_nd_array_type(c, vt, &dims);
+        }
+    }
     // Builtin `.len()` on arrays and slices.
     if (name == "len" && args.len() == 0) {
         let mut lt = recv_ty;
@@ -3058,6 +3580,22 @@ fn ordinary_call(c: &mut Checker, at: i32, name: &str, args: &vec::Vec<i32>) -> 
                     if (ity != types::TY_INVALID) {
                         return assoc_call(c, at, ity, mname, args);
                     }
+                } else if ((mname == "from_shape" || mname == "filled")
+                           && args.len() == 2) {
+                    // `NdVec::filled(shape, 0.0)`: the fill value supplies the
+                    // element type argument when the caller omitted `<T>`.
+                    let mut vt = check_expr(c, *args.get(1));
+                    if (vt == types::TY_UINT_LIT) { vt = types::TY_I32; }
+                    if (vt == types::TY_FLOAT_LIT) { vt = types::TY_F64; }
+                    if (vt != types::TY_INVALID) {
+                        let argn = ty_to_ast_h(c, vt);
+                        let mut targs: vec::Vec<i32> = vec::Vec<i32>::make();
+                        targs.push(argn);
+                        let ity = instantiate_type(c, gti, at, &targs);
+                        if (ity != types::TY_INVALID) {
+                            return assoc_call(c, at, ity, mname, args);
+                        }
+                    }
                 }
             }
             // `Heap::into_raw` / `Heap::from_raw`: a compiler-recognized type.
@@ -3309,9 +3847,27 @@ fn check_array_lit(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
     let mut et: i32 = types::TY_INVALID;
     // A declared array type in the context pins the element type (§5.9), so
     // `let a: [i64; 3] = [1, 2, 3];` gets i64 elements, not the i32 default.
-    let hint = c.array_hint;
+    let mut hint = c.array_hint;
     c.array_hint = 0;
-    if (n.kids.len() > 0) {
+    // When a call argument is an array literal in a slice/view position
+    // (`NdVec::filled([2, 3, 4], 0)`), the expected element type pins the
+    // literal's elements just like `let a: [T; N] = ...` does.
+    if (hint == 0 && c.expected > 0) {
+        let ek = types::type_kind(&c.types, c.expected);
+        if (ek == types::CTY_SLICE || ek == types::CTY_NDVIEW) {
+            hint = types::elem(&c.types, c.expected);
+        } else if (ek == types::CTY_ARRAY) {
+            hint = types::nd_leaf(&c.types, c.expected);
+        } else if (ek == types::CTY_REF || ek == types::CTY_MUTREF) {
+            let inner = types::elem(&c.types, c.expected);
+            if (types::type_kind(&c.types, inner) == types::CTY_ARRAY) {
+                hint = types::nd_leaf(&c.types, inner);
+            }
+        }
+    }
+    // A repeat literal (`[v; d0, d1]`) keeps its value in `a` and any extra
+    // dimensions in `kids`; a list literal has no `a`.
+    if (n.kids.len() > 0 && n.a < 0) {
         et = check_expr(c, *n.kids.get(0));
         let mut i: usize = 1;
         while (i < n.kids.len()) {
@@ -3345,15 +3901,35 @@ fn check_array_lit(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
         if (et == types::TY_UINT_LIT) { et = types::TY_I32; }
         if (et == types::TY_FLOAT_LIT) { et = types::TY_F64; }
         stamp_lits(c, n.a, et);
-        let mut len = const_int(c, n.b);
-        if (len < 0) { len = 0; }
-        let mut s: str::String = str::String::make();
-        s.push("[");
-        s.push(types::tname(&c.types, et));
-        s.push("; ");
-        s.push_u64(len as u64);
-        s.push("]");
-        return types::new_type(&mut c.types, types::CTY_ARRAY, s.as_str(), et, len);
+        // `[v; d0, d1, ...]`: constant dimensions fold into a fixed nested
+        // array type; a runtime dimension makes the whole literal a runtime
+        // shape, which only `heap(...)` may materialize (storage is sized at
+        // runtime there). Codegen re-evaluates the dimension expressions.
+        let dims = dim_nodes(&*c, n);
+        let mut vals: vec::Vec<i32> = vec::Vec<i32>::make();
+        let mut runtime = false;
+        let mut i: usize = 0;
+        while (i < dims.len()) {
+            let dh = *dims.get(i);
+            if (dim_is_const(&*c, dh)) {
+                vals.push(const_int(c, dh));
+            } else {
+                runtime = true;
+                if (c.heap_depth == 0) {
+                    add_diag(c, "TYPE-05", "a runtime-sized array must be on the heap",
+                             "Write `heap([value; dims])`, or give every dimension a constant.", dh);
+                }
+                let dt = check_expr(c, dh);
+                if (dt != types::TY_INVALID && !types::is_integer(dt)
+                    && !types::is_untyped_lit(dt)) {
+                    mismatch(c, dh, types::TY_USIZE, dt, "array dimension");
+                }
+                stamp_lits(c, dh, types::TY_USIZE);
+                vals.push(-1);
+            }
+            i += 1;
+        }
+        return make_nd_array_type(c, et, &vals);
     }
     add_diag(c, "TYPE-05", "empty array literal",
              "An array needs at least one element (or use `[v; n]`).", h);
@@ -3400,6 +3976,42 @@ fn check_borrow(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
         }
         return t;
     }
+    // `&array` in a slice position (`f(&a)` where `f` takes `&[T]`): the
+    // whole fixed array becomes a contiguous slice view (§5.2).
+    if (types::type_kind(&c.types, c.expected) == types::CTY_SLICE) {
+        let want_leaf = types::elem(&c.types, c.expected);
+        let under = deref_all(&*c, t);
+        if (types::is_array(&c.types, under)
+            && types::eq(types::nd_leaf(&c.types, under), want_leaf, &c.types)) {
+            let mut sm: i32 = 0;
+            if (is_mut) { sm = 1; }
+            return types::new_type(&mut c.types, types::CTY_SLICE, "[T]", want_leaf, sm);
+        }
+    }
+    // N-D borrows produce views: `&grid`, `&heap_grid`, `&ndvec`, and `&a[i, ..]`
+    // (already a view-typed index) all land here. A view-typed expectation
+    // pins the rank; otherwise an N-D array/heap/NdVec keeps its own rank.
+    let mut mut_i: i32 = 0;
+    if (is_mut) { mut_i = 1; }
+    if (types::is_ndview(&c.types, t)) {
+        return make_ndview_type(c, types::elem(&c.types, t),
+                                types::ndview_rank(&c.types, t), mut_i);
+    }
+    let want_rank = types::nd_rank(&c.types, c.expected);
+    let want_leaf = types::nd_leaf(&c.types, c.expected);
+    let expect_view = types::is_ndview(&c.types, c.expected);
+    let under = deref_all(&*c, t);
+    if (expect_view && types::nd_rank(&c.types, under) == want_rank
+        && types::nd_leaf(&c.types, under) == want_leaf && want_rank > 0) {
+        return make_ndview_type(c, want_leaf, want_rank, mut_i);
+    }
+    if (is_ndvec_ty(&*c, under) && expect_view) {
+        return make_ndview_type(c, ndvec_leaf(&*c, under), want_rank, mut_i);
+    }
+    if (types::is_array(&c.types, t) && types::nd_rank(&c.types, t) >= 2) {
+        return make_ndview_type(c, types::nd_leaf(&c.types, t),
+                                types::nd_rank(&c.types, t), mut_i);
+    }
     if (is_mut) {
         return types::new_type(&mut c.types, types::CTY_MUTREF,
             concat3("&mut ", types::tname(&c.types, t), ""), t, 0);
@@ -3442,7 +4054,9 @@ fn check_raw(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
 }
 
 fn check_heap(c: &mut Checker, h: i32, n: &node::Node) -> i32 {
+    c.heap_depth += 1;
     let mut t = check_expr(c, n.a);
+    c.heap_depth -= 1;
     if (t == types::TY_INVALID) { return t; }
     if (t == types::TY_UINT_LIT) { t = types::TY_I32; }
     if (t == types::TY_FLOAT_LIT) { t = types::TY_F64; }
@@ -4115,6 +4729,7 @@ fn check_place_mut(c: &mut Checker, h: i32) {
             sm = c.types.entries.get(bt as usize).b;
         }
         if (types::type_kind(&c.types, bt) == types::CTY_SLICE && sm == 1) { return; }
+        if (types::is_ndview(&c.types, bt) && types::ndview_mut(&c.types, bt) != 0) { return; }
         if (types::type_kind(&c.types, bt) == types::CTY_MUTPTR) { return; }
         check_place_mut(c, n.a);
         return;
@@ -4141,6 +4756,7 @@ fn check_place_mut(c: &mut Checker, h: i32) {
         if (types::type_kind(&c.types, sty) == types::CTY_MUTREF) { return; }
         if (types::type_kind(&c.types, sty) == types::CTY_SLICE
             && c.types.entries.get(sty as usize).b == 1) { return; }
+        if (types::is_ndview(&c.types, sty) && types::ndview_mut(&c.types, sty) != 0) { return; }
         if (c.syms.get(sym as usize).mutbl == 0
             && (sk == SK_LET || sk == SK_PARAM || sk == SK_SELF)) {
             let mut s: str::String = str::String::make();
@@ -4722,14 +5338,42 @@ fn check_stmt(c: &mut Checker, h: i32) {
                 }
             } else {
                 let it = check_expr(c, n.a);
+                // N-D iteration: a view/heap/NdVec/array iterates its leaves
+                // row-major as `&T` (arrays by value). An `axis(0)` call
+                // iterates sub-views instead. ival 2 = leaves, 3 = axis views.
+                let ndit = nd_method_kind(&*c, it);
+                if (it != types::TY_INVALID && ndit != 0) {
+                    let under = nd_under_ty(&*c, it);
+                    let leaf = ndvec_leaf(&*c, under);
+                    let seq = node::get(&c.nodes, n.a);
+                    let is_axis = seq.kind == node::AST_CALL && seq.ival == 28;
+                    if (is_axis) {
+                        let vt = node::get(&c.nodes, n.a).ty;
+                        node::set_ival(&mut c.nodes, h, 3);
+                        set_ty(c, h, vt);
+                        declare_init(c, h, n.sval, vt, 1);
+                    } else if (types::is_array(&c.types, it)) {
+                        node::set_ival(&mut c.nodes, h, 2);
+                        set_ty(c, h, leaf);
+                        declare_init(c, h, n.sval, leaf, 1);
+                    } else {
+                        node::set_ival(&mut c.nodes, h, 2);
+                        let rt2 = types::new_type(&mut c.types, types::CTY_REF,
+                            concat3("&", types::tname(&c.types, leaf), ""), leaf, 0);
+                        set_ty(c, h, rt2);
+                        declare_init(c, h, n.sval, rt2, 1);
+                    }
+                }
                 let mut m: i32 = -1;
-                if (it != types::TY_INVALID) {
+                if (it != types::TY_INVALID && ndit == 0) {
                     m = find_method(c, deref_all(&*c, it), "next");
                 }
-                if (m < 0) {
+                if (ndit != 0 && it != types::TY_INVALID) {
+                    // Bound above; nothing else to declare.
+                } else if (m < 0) {
                     for_ok = false;
                     add_diag(c, "TYPE-05", "unsupported `for` iterable",
-                             "Only ranges and types with `fn next(&mut self) -> Maybe<T>` are iterable.", n.a);
+                             "Only ranges, N-D arrays/views, and types with `fn next(&mut self) -> Maybe<T>` are iterable.", n.a);
                 } else {
                     let ret = node::get(&c.nodes, m).ty;
                     if (!types::is_enum(&c.types, ret)) {

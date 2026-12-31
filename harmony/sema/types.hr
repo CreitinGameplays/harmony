@@ -51,6 +51,11 @@ export const CTY_GENPARAM: i32 = 212;
 // type; the parameter types live in the member list (like a tuple). It is a
 // scalar, pointer-sized type, never a nominal aggregate.
 export const CTY_FN: i32 = 213;
+// v1 N-D view: `&[T; _, _]` / `&mut [T; _, _, _]`. `a` is the leaf element
+// type and `b` packs rank and exclusivity as rank*2 + mut. The LLVM layout
+// is a per-rank named struct `{ ptr, dims[R], strides[R] }` (see emit.hr).
+// Like CTY_FN it is final-compiler only; harmony-base never mints it.
+export const CTY_NDVIEW: i32 = 214;
 
 // ---- storage --------------------------------------------------------------
 
@@ -290,6 +295,72 @@ export fn is_heap(t: &Types, id: i32) -> bool { return type_kind(t, id) == CTY_H
 export fn is_array(t: &Types, id: i32) -> bool { return type_kind(t, id) == CTY_ARRAY; }
 
 export fn is_slice(t: &Types, id: i32) -> bool { return type_kind(t, id) == CTY_SLICE; }
+export fn is_ndview(t: &Types, id: i32) -> bool { return type_kind(t, id) == CTY_NDVIEW; }
+export fn ndview_rank(t: &Types, id: i32) -> i32 {
+    if (!is_ndview(t, id)) { return 0; }
+    return t.entries.get(id as usize).b / 2;
+}
+export fn ndview_mut(t: &Types, id: i32) -> i32 {
+    if (!is_ndview(t, id)) { return 0; }
+    return t.entries.get(id as usize).b % 2;
+}
+
+// Strip borrows and `Heap<...>` to reach the underlying array/view/NdVec.
+export fn nd_unwrap(t: &Types, id: i32) -> i32 {
+    let mut cur = id;
+    let mut guard: i32 = 0;
+    while (guard < 16) {
+        let k = type_kind(t, cur);
+        if (k == CTY_REF || k == CTY_MUTREF || k == CTY_HEAP) {
+            cur = elem(t, cur);
+            guard += 1;
+        } else {
+            return cur;
+        }
+    }
+    return cur;
+}
+
+// The rank of a (possibly nested) array type: `[T; 3, 4]` is stored as
+// array(3, array(4, T)), so the rank counts the array layers. A view's rank
+// comes from its packed `b`. Borrows and `Heap` wrappers are seen through.
+// Anything else has rank 0.
+export fn nd_rank(t: &Types, id: i32) -> i32 {
+    let mut cur = nd_unwrap(t, id);
+    if (is_ndview(t, cur)) { return ndview_rank(t, cur); }
+    let mut r: i32 = 0;
+    while (is_array(t, cur)) {
+        r += 1;
+        cur = elem(t, cur);
+    }
+    return r;
+}
+
+// The leaf element type under any number of array layers (or a view).
+export fn nd_leaf(t: &Types, id: i32) -> i32 {
+    let mut cur = nd_unwrap(t, id);
+    if (is_ndview(t, cur)) { return elem(t, cur); }
+    while (is_array(t, cur)) { cur = elem(t, cur); }
+    return cur;
+}
+
+// The array type `levels` layers above `id` (the slice of one sub-array).
+export fn nd_level(t: &Types, id: i32, levels: i32) -> i32 {
+    let mut cur = nd_unwrap(t, id);
+    let mut i: i32 = 0;
+    while (i < levels && is_array(t, cur)) { cur = elem(t, cur); i += 1; }
+    return cur;
+}
+
+// True when any array layer has a runtime (`-1`) length.
+export fn nd_has_unknown(t: &Types, id: i32) -> bool {
+    let mut cur = nd_unwrap(t, id);
+    while (is_array(t, cur)) {
+        if (array_len(t, cur) < 0) { return true; }
+        cur = elem(t, cur);
+    }
+    return false;
+}
 export fn is_nominal(t: &Types, id: i32) -> bool {
     let k = type_kind(t, id);
     return k == CTY_STRUCT || k == CTY_ENUM;
@@ -350,7 +421,12 @@ export fn eq(a: i32, b: i32, t: &Types) -> bool {
         return true;
     }
     if (k == CTY_ARRAY) {
-        return eq(elem(t, a), elem(t, b), &*t) && array_len(t, a) == array_len(t, b);
+        let la = array_len(t, a);
+        let lb = array_len(t, b);
+        // `-1` is a `_` (runtime) dimension: it matches any length, so a
+        // concrete runtime-shaped heap array fits `Heap<[T; _, ...]>`.
+        return eq(elem(t, a), elem(t, b), &*t)
+            && (la == lb || la < 0 || lb < 0);
     }
     if (k == CTY_REF || k == CTY_MUTREF || k == CTY_HEAP
         || k == CTY_PTR || k == CTY_MUTPTR || k == CTY_STRREF) {
@@ -358,6 +434,10 @@ export fn eq(a: i32, b: i32, t: &Types) -> bool {
     }
     // Slices compare by element *and* exclusivity (§5.2).
     if (k == CTY_SLICE) {
+        return eq(elem(t, a), elem(t, b), &*t) && t.entries.get(a as usize).b == t.entries.get(b as usize).b;
+    }
+    // N-D views compare by leaf element, rank, and exclusivity.
+    if (k == CTY_NDVIEW) {
         return eq(elem(t, a), elem(t, b), &*t) && t.entries.get(a as usize).b == t.entries.get(b as usize).b;
     }
     return false;
@@ -394,8 +474,12 @@ export fn size(id: i32, t: &mut Types) -> i32 {
         sz = 8;
     } else if (k == CTY_STRREF || k == CTY_SLICE) {
         sz = 16;
+    } else if (k == CTY_NDVIEW) {
+        // { ptr, dims[R], strides[R] } with one i64 per entry.
+        sz = 8 + 16 * (e.b / 2);
     } else if (k == CTY_ARRAY) {
-        sz = size(e.a, t) * e.b;
+        if (e.b < 0) { sz = 0; }
+        else { sz = size(e.a, t) * e.b; }
     } else if (k == CTY_STRUCT) {
         let mut off: i32 = 0;
         let mut amax: i32 = 1;
@@ -444,7 +528,7 @@ export fn align(id: i32, t: &mut Types) -> i32 {
     if (e.align != 0) { return e.align; }
     if (e.kind == CTY_ARRAY) { return align(e.a, t); }
     if (is_ref(&*t, id) || is_ptr(&*t, id) || is_heap(&*t, id) || e.kind == CTY_FN
-        || e.kind == CTY_SLICE || e.kind == CTY_STRREF) {
+        || e.kind == CTY_SLICE || e.kind == CTY_STRREF || e.kind == CTY_NDVIEW) {
         return 8;
     }
     size(id, t);

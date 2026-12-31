@@ -109,7 +109,7 @@ ordinary library code begins is spelled out in the **split rule** (§19.8).
 
 - No null. Absence is `Maybe<T>`.
 - No reads of uninitialized variables (definite-initialization analysis).
-- Array, slice, and `Vec` indexing are bounds-checked (`str` is reached through `s.as_bytes()[i]` or a `&s[lo..hi]` range, also checked).
+- Array, slice, `Vec`, and N-D indexing are bounds-checked (`str` is reached through `s.as_bytes()[i]` or a `&s[lo..hi]` range, also checked). Multi-dimensional indexing checks **every axis against its own length** (`T-INDEX` names the axis), and runtime-shaped allocation uses checked multiplication (`T-OVERFLOW`).
 - Integer overflow, divide-by-zero, and over-wide shifts **trap** in every build mode.
 - No pointer arithmetic, no raw pointers, no unions, no implicit casts, **outside `unchecked`**.
 - Borrows are liveness-based (non-lexical): a borrow ends at its **last use**, not at the `}`.
@@ -216,7 +216,10 @@ A function with no `->` returns nothing. There are no tuples; return a small `st
 ### 5.2 Compound and unsized types
 
 - **Arrays:** `[T; N]` with `N` a constant expression. Literal `[1, 2, 3]`, repeat form `[0; 16]`. Arrays live inline (on the stack or inside their owner) and are bounds-checked on every index. A large repeat init (`[0u8; 1 << 20]`) lowers to a runtime fill loop, not one store per element, so a big buffer stays a constant amount of emitted code.
-- **Slices:** `[T]` is unsized and only appears behind a reference: `&[T]`, `&mut [T]`. A slice reference is a (pointer, length) pair. Make one with `&a[1..3]` or `&v[..]`.
+- **N-dimensional arrays:** `[T; d0, d1, ...]` is one contiguous row-major block with dimensions listed outermost-first, so `[i32; 3, 4]` has 3 rows of 4 columns and is indexed `a[r, c]`. Every dimension is a compile-time constant. `a[i, j]` checks both axes against their own lengths and traps `T-INDEX` naming the failing axis; the rank is checked at compile time (`TYPE-04`). Repeated and listed literals work in the same shape: `[0; 2, 3]` fills six leaves; `[[1, 2, 3], [4, 5, 6]]` nests naturally. The type is `copy` iff its leaf type is `copy`; non-`copy` leaves move and drop in linear order.
+- **Runtime-shaped heap arrays:** behind `Heap<...>` a dimension may be `_` (or the repeat literal may use a runtime expression, as in `heap([0u8; h, w, 4])`). The heap stores the dimension header just before the flat data; `heap([v; d0, d1, ...])` allocates one block, with checked multiplication (`T-OVERFLOW`) and a trap on a negative dimension. A runtime-shaped value has type `Heap<[T; _, ...]>`.
+- **N-D views:** `&[T; _, _]` / `&mut [T; _, _]` is a non-owning, zero-copy view over an array, `Heap` array, or `NdVec`. It is represented as `{ ptr, dims[R], strides[R] }`, so sub-boxes, strided columns, transpose-like reshapes, and axis flips are O(1). `&a[1, ..]` on a 2-D array drops the first axis and yields a plain 1-D `&[T]` when the kept axis is the contiguous last one; ranges on any axis produce a sub-view (`&a[0..2, 1..3]`, `&a[.., 2]`).
+- **Slices:** `[T]` is unsized and only appears behind a reference: `&[T]`, `&mut [T]`. A slice reference is a (pointer, length) pair. Make one with `&a[1..3]` or `&v[..]`. N-D views are the same idea with per-axis dimensions and strides; a whole array also coerces to a contiguous slice in a slice position (`f(&a)` / `f([1, 2, 3])` where `f` takes `&[T]`).
 - **`str`:** UTF-8 text, unsized, only behind a reference: `&str`. You cannot index a `str` by integer (`s[3]` is a type error, because "the 3rd what?"). Use `s.as_bytes()`, `s.chars()`, or slice by byte range, `&s[lo..hi]`, which **traps** if either end is not on a character boundary.
 - **Structs and enums:** user-defined (see §6). No unions.
 
@@ -1236,6 +1239,7 @@ optimization is never visible, only faster.
 - `*h` dereferences. `.` auto-dereferences through `Heap`, `&`, and `&mut`, so there is no `->` anywhere. The same auto-deref applies to indexing (`h[i]`), slicing (`&h[a..b]`), and `.len()`, so a `Heap<[T; N]>` is used exactly like the array it points at; write `*h` only when you want the array value itself.
 - `Maybe<Heap<T>>` compiles to a single nullable pointer in the backends, so a linked-list link costs one word.
 - A failed allocation is `T-OOM`, a trap, never undefined behavior.
+- **Runtime-shaped arrays on the heap.** `heap([0u8; height, width, 4])` allocates one block carrying an `i64` dimension header before the row-major leaves; its type is `Heap<[u8; _, _, _]>`. Each dimension is checked for negativity and the total byte size uses overflow-checked multiplication (`T-OVERFLOW`). Indexing and `.dim(axis)` read the header; cleanup drops every leaf and frees the single block once.
 
 ### 12.3 Recursive types need `Heap`
 
@@ -1586,6 +1590,40 @@ The prelude (always in scope) plus a few importable modules. Signatures use the 
 | `read_line() -> Outcome<String, IoError>` | One line from stdin. |
 | planned `import std::fs;` → `fs::read_to_string(path: &str) -> Outcome<String, IoError>` | Read a file (delivered from `std.hlib`; see `docs/chord.md`). |
 | planned `import std::env;` → `env::args() -> Vec<String>` | Command-line arguments (delivered from `std.hlib`). |
+
+### 15.7 N-dimensional arrays, views, and `NdVec`
+
+The same bracket syntax scales from 1-D to any rank; nothing is nested inside-out.
+
+| Kind | 1-D | N-D | Storage |
+|---|---|---|---|
+| Fixed inline | `[i32; 4]` | `[i32; 3, 4]` | one inline row-major block; dimensions are constant expressions |
+| Fixed-shape heap | `Heap<[i32; _]>` | `Heap<[i32; _, _]>` | one flat heap block; runtime dimensions allowed at creation |
+| Borrowed view | `&[i32]` | `&[i32; _, _]`, `&mut [i32; _, _, _]` | non-owning `{ ptr, dims[R], strides[R] }` over any array, `Heap`, `NdVec`, or sub-view |
+| Growable N-D | `Vec<i32>` | `nd::NdVec<i32>` (runtime rank) | one flat `vec::Vec<T>` plus a `vec::Vec<usize>` shape |
+
+**Constructing and indexing.** `[[1, 2, 3], [4, 5, 6]]` has type `[i32; 2, 3]`; `[0; 2, 3, 4]` fills a 3-D block; `heap([0u8; h, w, 4])` builds a runtime-shaped `Heap<[u8; _, _, _]>`. List literals preserve the outermost-first dimension order: `p` planes, `r` rows, `c` columns; index `a[p, r, c]` with compile-time rank checking (`TYPE-04`). Every axis is bounds-checked separately, so `a[0, 5]` on `[i32; 2, 3]` traps `T-INDEX` with the axis and length rather than silently folding to `a[1, 2]`. A contiguous last-axis row collapses to a normal `&[T]`.
+
+**Slicing.** `&a[1, ..]` (2-D → 1-D contiguous `&[T]`), `&vol[128, .., ..]` (3-D → 2-D view), and range axes `&a[0..2, 1..3]` or `a[.., 2]` (strided column view) are zero-copy. A strided view's `.as_flat()` returns `Empty`; a contiguous one returns `Has(&[T])`.
+
+**Methods** (uniform on arrays, `Heap` arrays, N-D views, and `NdVec`):
+
+| Method | Meaning |
+|---|---|
+| `a.rank() -> usize` | Number of dimensions. |
+| `a.dim(axis: usize) -> usize` | Length along one axis (traps `T-INDEX` if `axis >= rank`). |
+| `a.shape() -> [usize; R]` | Copy of all dimension lengths (`&[usize]` for a runtime-rank `NdVec`). |
+| `a.len() -> usize` | Total number of leaves (product of dimensions). |
+| `a.view() -> &[T; _, ...]` / `a.view_mut() -> &mut [T; _, ...]` | Borrow as an N-D view (a `NdVec` needs a ranked annotation to fix `R`). |
+| `a.as_flat() -> Maybe<&[T]>` | `Has` the flat slice when the view is contiguous, `Empty` when strided. |
+| `a.axis(k)` | Iterable of rank-minus-one sub-views along axis `k`; `for (row : grid.axis(0))`. |
+| `a.split_axis_mut(axis, at) -> [&mut [T; _, ...]; 2]` | Two non-overlapping mutable same-rank views split before index `at` (there are no tuples, so the pair is a two-element array). |
+
+**Iteration.** `for (x : &grid)` walks every leaf row-major as `&T` (a by-value array yields `T`); `for (row : grid.axis(0))` yields outer slices; nested `for (i : 0..grid.dim(0))` works too.
+
+**`nd::NdVec<T>`** (`library/std/nd.hr`) is the growable, runtime-rank form: `NdVec::filled(shape, value)`, `NdVec::from_shape(shape, value)`, `push_outer(block_slice)`, `reshape(shape) -> bool`, `clear`, `clone`, plus indexing `v[i, j, ...]` and the slice-of-indices form `v[&[i, j, ...]]` (rank checked at runtime). Its single flat buffer keeps cache locality and one deallocation; `reshape` is a metadata change and rejects a mismatched element count (`false`). Compile-time-ranked tensors can use fixed arrays or `[T; _, ...]` views directly.
+
+**Copy, move, drop, borrowing.** `[T; d0, d1, ...]` is `copy` iff `T` is; non-`copy` leaves move and drop in reverse linear order. Slicing a fixed array yields a view borrowing the whole array; a `&mut` view is exclusive and only a mutable binding/view can be written. Runtime-shaped heap allocation and shape arithmetic are checked (no integer-wrap under-allocation): overflow traps `T-OVERFLOW`.
 
 
 ---
@@ -2090,8 +2128,8 @@ SEE    Language guide § Ownership and moves
 | `TYPE-01` | stop | mismatched types | `let a: i32 = "x";` | convert or fix the type |
 | `TYPE-02` | stop | no implicit conversion | `i32` into `i64` | `as`, `.narrow<T>()`, ... |
 | `TYPE-03` | stop | condition is not `bool` | `if (n)` | `if (n != 0)` |
-| `TYPE-04` | stop | wrong argument count or type | `add(1)` | pass the right arguments |
-| `TYPE-05` | stop | invalid `copy` marking | `copy struct` with a `String` field | drop `copy`, or change the field |
+| `TYPE-04` | stop | wrong argument count/type or index count | `add(1)`; `a[i, j]` on a 3-D array | pass the right arguments/indices |
+| `TYPE-05` | stop | unsupported form (copy marking, N-D dimension, ...) | `copy struct` with a `String` field; `[T; _, _]` outside `&`/`Heap` | follow the diagnostic's grammar note |
 | `TYPE-06` | stop | bound not satisfied | `<` on a `T` without `ord` | add the bound |
 | `ABLT-01` | stop | ability not satisfied | a `T: Drawable` argument whose type lacks `area` | add the required methods to the type |
 | `ABLT-02` | stop | unknown or duplicate ability | `<T: Nope>` or two `abilities Nope` blocks | declare the ability once, or fix the name |
@@ -2540,7 +2578,8 @@ type          = ref_type | raw_type | array_type | slice_type
 ref_type      = "&" [ "mut" ] [ life_use ] type ;
 raw_type      = "raw" [ "mut" ] type ;
 fn_type       = "fn" "(" [ type { "," type } ] ")" "->" type ;
-array_type    = "[" type ";" expr "]" ;
+array_type    = "[" type ";" dim_item { "," dim_item } [ "," ] "]" ;
+dim_item      = expr | "_" ;                           (* "_" only behind & or Heap *)
 slice_type    = "[" type "]" ;                         (* only behind & or raw *)
 path_type     = ID { "::" ID } [ "<" targ { "," targ } ">" ] ;
 targ          = type | life_use ;
@@ -2560,7 +2599,7 @@ assign_core   = lvalue assign_op expr ;
 assign_stmt   = assign_core ";" ;
 assign_op     = "=" | "+=" | "-=" | "*=" | "/=" | "%="
               | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-lvalue        = ID | lvalue "." ID | lvalue "[" expr "]" | "*" expr ;
+lvalue        = ID | lvalue "." ID | lvalue "[" expr { "," expr } [ "," ] "]" | "*" expr ;
 expr_stmt     = expr ";" ;
 
 if_stmt       = "if" "(" expr ")" block [ "else" ( if_stmt | block ) ] ;
@@ -2597,7 +2636,7 @@ cast_expr     = unary_expr { "as" type } ;
 unary_expr    = ( "-" | "!" | "~" | "*" | "&" [ "mut" ] ) unary_expr
               | postfix_expr ;
 postfix_expr  = primary { call_args
-                        | "[" expr "]"
+                        | "[" expr { "," expr } [ "," ] "]"
                         | "." ID [ generic_args ] } ;  (* generic_args only if followed by "(" *)
 call_args     = "(" [ expr { "," expr } [ "," ] ] ")" ;
 generic_args  = "<" targ { "," targ } ">" ;
@@ -2616,7 +2655,7 @@ macro_expr    = "#" path "(" [ margs ] ")" ;
 margs         = marg { "," marg } [ "," ] ;
 marg          = ( expr | type | block ) [ "..." ] ;
 array_lit     = "[" [ expr { "," expr } [ "," ] ] "]"
-              | "[" expr ";" expr "]" ;
+              | "[" expr ";" dim_item { "," dim_item } [ "," ] "]" ;
 struct_init   = path "{" [ field_init { "," field_init } [ "," ] ] "}" ;
 field_init    = "." ID "=" expr ;
 literal       = INT | FLOAT | CHAR | BYTE | STRING | "true" | "false" ;
@@ -2946,7 +2985,12 @@ implementations live in the library:
 
 A `deref` hook and an `index` hook would also fit this pattern. They would
 make `Heap` and `Vec` indexing pure library code, but they let users write
-their own smart pointers, so in v0 they would be **std-only**.
+their own smart pointers, so in v0 they would be **std-only**. The N-D
+indexing hook is implemented in that spirit: `nd::NdVec<T>` is a library
+struct in `library/std/nd.hr`, while the compiler recognizes its name to
+lower `v[i, j, ...]` (compile-time or runtime rank), `view()`/`view_mut()`,
+`dim`, `rank`, `shape`, `len`, `as_flat`, and axis iteration over its flat
+`vec::Vec<T>` buffer.
 
 #### 19.8.6 Formatting and I/O
 

@@ -411,6 +411,35 @@ fn slice_len(e: &mut context::Emitter, pair: &str) -> &str {
     return r;
 }
 
+// Builds a `%slice` pair from a pointer and an i64 length.
+fn slice_pair_make(e: &mut context::Emitter, ptr: &str, len: &str) -> &str {
+    let slot = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, slot);
+    context::out(e, " = alloca %slice\n");
+    let f0 = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, f0);
+    context::out(e, " = getelementptr inbounds %slice, ptr ");
+    context::out(e, slot);
+    context::out(e, ", i32 0, i32 0\n  store ptr ");
+    context::out(e, ptr);
+    context::out(e, ", ptr ");
+    context::out(e, f0);
+    context::nl(e);
+    let f1 = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, f1);
+    context::out(e, " = getelementptr inbounds %slice, ptr ");
+    context::out(e, slot);
+    context::out(e, ", i32 0, i32 1\n  store i64 ");
+    context::out(e, len);
+    context::out(e, ", ptr ");
+    context::out(e, f1);
+    context::nl(e);
+    return slot;
+}
+
 // `lc_slice_eq(a_ptr, a_len, b_ptr, b_len)` — contents equality.
 fn slice_eq(e: &mut context::Emitter, a: &str, b: &str) -> &str {
     let ad = slice_data(e, a);
@@ -501,6 +530,366 @@ fn array_gep_i64(e: &mut context::Emitter, base: &str, elem: i32, idx: &str) -> 
     context::out(e, idx);
     context::nl(e);
     return r;
+}
+
+fn gep_i8(e: &mut context::Emitter, base: &str, off: &str) -> &str {
+    let r = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, r);
+    context::out(e, " = getelementptr inbounds i8, ptr ");
+    context::out(e, base);
+    context::out(e, ", i64 ");
+    context::out(e, off);
+    context::nl(e);
+    return r;
+}
+
+// ---- N-D array/view support ------------------------------------------------
+//
+// One contiguous row-major block underlies every shape: fixed arrays are
+// nested LLVM arrays, runtime-dimension heap arrays carry their dimensions
+// in a header just before the data, views carry dims+strides explicitly,
+// and NdVec keeps one flat Vec buffer plus a dims Vec. `nd_info` normalizes
+// any of them to (data pointer, per-axis dims, per-axis strides).
+
+struct NdInfo {
+    rank: i32;                    // -1 for NdVec (runtime rank)
+    leaf: i32;
+    ptr: &str;                    // data pointer
+    dims: vec::Vec<str::String>;     // i64 SSA per axis (empty for NdVec)
+    strides: vec::Vec<str::String>;  // element strides per axis
+    contig: i32;                  // 1 when strides are the flat suffix products
+    dims_buf: &str;               // NdVec dims buffer ("" otherwise)
+    dims_len: &str;               // NdVec dims length SSA ("" otherwise)
+    total: &str;                  // NdVec element count SSA ("" otherwise)
+    addr: &str;                   // receiver address (field access)
+}
+
+fn nd_const(e: &mut context::Emitter, v: i64) -> &str {
+    return const_int(e, v, types::TY_ISIZE);
+}
+
+fn nd_load_i64_at(e: &mut context::Emitter, base: &str, byteoff: i32) -> &str {
+    let a = offset_addr(e, base, byteoff);
+    return load(e, types::TY_ISIZE, a);
+}
+
+fn nd_select_i64(e: &mut context::Emitter, cond: &str, a: &str, b: &str) -> &str {
+    let r = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, r);
+    context::out(e, " = select i1 ");
+    context::out(e, cond);
+    context::out(e, ", i64 ");
+    context::out(e, a);
+    context::out(e, ", i64 ");
+    context::out(e, b);
+    context::nl(e);
+    return r;
+}
+
+fn nd_copy_ssa(s: &str) -> str::String {
+    let mut c: str::String = str::String::make();
+    c.push(s);
+    return c;
+}
+
+fn nd_suffix_strides(e: &mut context::Emitter, dims: &vec::Vec<str::String>) -> vec::Vec<str::String> {
+    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut i: usize = 0;
+    while (i < dims.len()) { out.push(str::String::make()); i += 1; }
+    let mut acc: &str = "1";
+    let mut k: usize = dims.len();
+    while (k > 0) {
+        k -= 1;
+        out.set(k, nd_copy_ssa(acc));
+        acc = bin(e, "mul", types::TY_ISIZE, acc, dims.get(k).as_str());
+    }
+    return out;
+}
+
+fn nd_const_dims(e: &mut context::Emitter, ty: i32) -> vec::Vec<str::String> {
+    let mut out: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut cur = ty;
+    while (types::is_array(&e.c.types, cur)) {
+        out.push(nd_copy_ssa(nd_const(e, types::array_len(&e.c.types, cur) as i64)));
+        cur = types::elem(&e.c.types, cur);
+    }
+    return out;
+}
+
+fn nd_is_ndvec(e: &mut context::Emitter, ty: i32) -> bool {
+    let nm = types::tname(&e.c.types, ty);
+    let b = nm.as_bytes();
+    let mut cut: i32 = -1;
+    let mut i: usize = 0;
+    while (i + 1 < nm.len()) {
+        if (b[i] == 95u8 && b[i + 1] == 95u8) { cut = i as i32; break; }
+        i += 1;
+    }
+    if (cut < 0) { return false; }
+    let base = &nm[0..cut as usize];
+    let bb = base.as_bytes();
+    let mut start: usize = 0;
+    let mut k: usize = 0;
+    while (k + 1 < base.len()) {
+        if (bb[k] == 58u8 && bb[k + 1] == 58u8) { start = k + 2; }
+        k += 1;
+    }
+    return &base[start..base.len()] == "NdVec";
+}
+
+// Field address of an ND view struct: field 0 is the data pointer, then
+// dims[R], then strides[R].
+fn ndview_field(e: &mut context::Emitter, base: &str, rank: i32, idx: i32) -> &str {
+    let r = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, r);
+    context::out(e, " = getelementptr inbounds %ndview");
+    context::out_i64(e, rank as i64);
+    context::out(e, ", ptr ");
+    context::out(e, base);
+    context::out(e, ", i32 0, i32 ");
+    context::out_i64(e, idx as i64);
+    context::nl(e);
+    return r;
+}
+
+fn nd_store_view(e: &mut context::Emitter, view_ty: i32, ptr: &str,
+                 dims: &vec::Vec<str::String>, strides: &vec::Vec<str::String>) -> &str {
+    let slot = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, slot);
+    context::out(e, " = alloca ");
+    context::out(e, context::type_name(e, view_ty));
+    context::nl(e);
+    let rank = types::ndview_rank(&e.c.types, view_ty);
+    let pa = ndview_field(e, slot, rank, 0);
+    context::out(e, "  store ptr ");
+    context::out(e, ptr);
+    context::out(e, ", ptr ");
+    context::out(e, pa);
+    context::nl(e);
+    let mut i: i32 = 0;
+    while (i < rank) {
+        let da = ndview_field(e, slot, rank, 1 + i);
+        context::out(e, "  store i64 ");
+        context::out(e, dims.get(i as usize).as_str());
+        context::out(e, ", ptr ");
+        context::out(e, da);
+        context::nl(e);
+        let sa = ndview_field(e, slot, rank, 1 + rank + i);
+        context::out(e, "  store i64 ");
+        context::out(e, strides.get(i as usize).as_str());
+        context::out(e, ", ptr ");
+        context::out(e, sa);
+        context::nl(e);
+        i += 1;
+    }
+    return slot;
+}
+
+fn nd_info_ndvec(e: &mut context::Emitter, addr: &str, ty: i32) -> NdInfo {
+    // Layout: { buf: Vec<T> (ptr,len,cap), dims: Vec<usize> }.
+    let mut bp: &str = "";
+    let bpaddr = offset_addr(e, addr, 0);
+    let r = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, r);
+    context::out(e, " = load ptr, ptr ");
+    context::out(e, bpaddr);
+    context::nl(e);
+    bp = r;
+    let buflen = nd_load_i64_at(e, addr, 8);
+    let dims_addr = offset_addr(e, addr, 24);
+    let daddr = offset_addr(e, dims_addr, 0);
+    let dr = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, dr);
+    context::out(e, " = load ptr, ptr ");
+    context::out(e, daddr);
+    context::nl(e);
+    let dlen = nd_load_i64_at(e, dims_addr, 8);
+    return NdInfo {
+        .rank = -1,
+        .leaf = types::elem(&e.c.types, ty),
+        .ptr = bp,
+        .dims = vec::Vec<str::String>::make(),
+        .strides = vec::Vec<str::String>::make(),
+        .contig = 1,
+        .dims_buf = dr,
+        .dims_len = dlen,
+        .total = buflen,
+        .addr = addr,
+    };
+}
+
+fn nd_info(e: &mut context::Emitter, recv_h: i32) -> NdInfo {
+    let recv = node::get(&e.c.nodes, recv_h);
+    let ty = context::node_ty(e, recv_h);
+    if (types::is_ndview(&e.c.types, ty)) {
+        let rank = types::ndview_rank(&e.c.types, ty);
+        let pair = expr(e, recv_h);
+        let pa = ndview_field(e, pair, rank, 0);
+        let r = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, r);
+        context::out(e, " = load ptr, ptr ");
+        context::out(e, pa);
+        context::nl(e);
+        let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut strides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut i: i32 = 0;
+        while (i < rank) {
+            let da = ndview_field(e, pair, rank, 1 + i);
+            dims.push(nd_copy_ssa(load(e, types::TY_ISIZE, da)));
+            let sa = ndview_field(e, pair, rank, 1 + rank + i);
+            strides.push(nd_copy_ssa(load(e, types::TY_ISIZE, sa)));
+            i += 1;
+        }
+        return NdInfo {
+            .rank = rank,
+            .leaf = types::elem(&e.c.types, ty),
+            .ptr = r,
+            .dims = dims,
+            .strides = strides,
+            .contig = 0,
+            .dims_buf = "",
+            .dims_len = "",
+            .total = "",
+            .addr = pair,
+        };
+    }
+    if (types::is_slice(&e.c.types, ty)) {
+        let pair = expr(e, recv_h);
+        let mut sd: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        sd.push(nd_copy_ssa(slice_len(e, pair)));
+        let mut ss: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        ss.push(nd_copy_ssa("1"));
+        return NdInfo {
+            .rank = 1,
+            .leaf = types::elem(&e.c.types, ty),
+            .ptr = slice_data(e, pair),
+            .dims = sd,
+            .strides = ss,
+            .contig = 1,
+            .dims_buf = "",
+            .dims_len = "",
+            .total = "",
+            .addr = pair,
+        };
+    }
+    let mut bt = ty;
+    let mut is_heap_ty = false;
+    if (types::is_heap(&e.c.types, bt)) {
+        is_heap_ty = true;
+        bt = types::elem(&e.c.types, bt);
+    }
+    if (nd_is_ndvec(e, bt)) {
+        let mut addr: &str = "";
+        if (types::is_ref(&e.c.types, ty) || is_heap_ty) { addr = expr(e, recv_h); }
+        else { addr = place_addr(e, recv_h); }
+        return nd_info_ndvec(e, addr, bt);
+    }
+    if (types::is_array(&e.c.types, bt)) {
+        let rank = types::nd_rank(&e.c.types, bt);
+        let leaf = types::nd_leaf(&e.c.types, bt);
+        if (is_heap_ty) {
+            let ptr = expr(e, recv_h);
+            if (types::nd_has_unknown(&e.c.types, bt)) {
+                // Runtime dims live in the header just before the data.
+                let base = gep_i8(e, ptr, nd_const(e, -(8 * rank) as i64));
+                let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+                let mut i: i32 = 0;
+                while (i < rank) {
+                    dims.push(nd_copy_ssa(nd_load_i64_at(e, base, 8 * i)));
+                    i += 1;
+                }
+                let strides = nd_suffix_strides(e, &dims);
+                return NdInfo {
+                    .rank = rank, .leaf = leaf, .ptr = ptr, .dims = dims,
+                    .strides = strides, .contig = 1, .dims_buf = "",
+                    .dims_len = "", .total = "", .addr = ptr,
+                };
+            }
+            let dims2 = nd_const_dims(e, bt);
+            let strides2 = nd_suffix_strides(e, &dims2);
+            return NdInfo {
+                .rank = rank, .leaf = leaf, .ptr = ptr, .dims = dims2,
+                .strides = strides2, .contig = 1, .dims_buf = "",
+                .dims_len = "", .total = "", .addr = ptr,
+            };
+        }
+        let mut ptr2: &str = "";
+        if (types::is_ref(&e.c.types, ty)) { ptr2 = expr(e, recv_h); }
+        else { ptr2 = place_addr(e, recv_h); }
+        let dims3 = nd_const_dims(e, bt);
+        let strides3 = nd_suffix_strides(e, &dims3);
+        return NdInfo {
+            .rank = rank, .leaf = leaf, .ptr = ptr2, .dims = dims3,
+            .strides = strides3, .contig = 1, .dims_buf = "",
+            .dims_len = "", .total = "", .addr = ptr2,
+        };
+    }
+    // Fallback: treat the receiver as a flat pointer (should not happen for
+    // checked programs).
+    let ptr = expr(e, recv_h);
+    return NdInfo {
+        .rank = 0,
+        .leaf = types::TY_I32,
+        .ptr = ptr,
+        .dims = vec::Vec<str::String>::make(),
+        .strides = vec::Vec<str::String>::make(),
+        .contig = 1,
+        .dims_buf = "",
+        .dims_len = "",
+        .total = "",
+        .addr = ptr,
+    };
+}
+
+fn nd_dim_at(e: &mut context::Emitter, info: &NdInfo, k: i32) -> &str {
+    if (info.dims_buf != "") {
+        let a2 = offset_addr(e, info.dims_buf, 8 * k);
+        return load(e, types::TY_ISIZE, a2);
+    }
+    return info.dims.get(k as usize).as_str();
+}
+
+fn nd_trap_if_ne(e: &mut context::Emitter, a: &str, b: &str, at: i32) {
+    let c = cmp(e, "icmp ne", types::TY_ISIZE, a, b);
+    let badlbl = context::new_label(e, "nd.bad");
+    let oklbl = context::new_label(e, "nd.ok");
+    context::out(e, "  br i1 ");
+    context::out(e, c);
+    context::out(e, ", label %");
+    context::out(e, badlbl);
+    context::out(e, ", label %");
+    context::out(e, oklbl);
+    context::nl(e);
+    context::out(e, badlbl);
+    context::out(e, ":\n");
+    emit_trap(e, 1, at, "");
+    context::out(e, oklbl);
+    context::out(e, ":\n");
+}
+
+fn nd_trap_if_neg(e: &mut context::Emitter, a: &str, at: i32) {
+    let c = cmp(e, "icmp slt", types::TY_ISIZE, a, "0");
+    let badlbl = context::new_label(e, "nd.neg.bad");
+    let oklbl = context::new_label(e, "nd.neg.ok");
+    context::out(e, "  br i1 ");
+    context::out(e, c);
+    context::out(e, ", label %");
+    context::out(e, badlbl);
+    context::out(e, ", label %");
+    context::out(e, oklbl);
+    context::nl(e);
+    context::out(e, badlbl);
+    context::out(e, ":\n");
+    emit_trap(e, 3, at, "");
+    context::out(e, oklbl);
+    context::out(e, ":\n");
 }
 
 fn offset_addr(e: &mut context::Emitter, base: &str, byteoff: i32) -> &str {
@@ -868,6 +1257,10 @@ fn place_addr(e: &mut context::Emitter, h: i32) -> &str {
     if (n.kind == node::AST_DEREF) { return expr(e, n.a); }
     if (n.kind == node::AST_FIELD_ACC) { return field_addr(e, h); }
     if (n.kind == node::AST_INDEX) {
+        if (nd_is_nd_index(e, h)) {
+            if (nd_any_range(e, &n)) { return ndview_addr(e, h); }
+            return nd_index_addr(e, h);
+        }
         let ix = node::get(&e.c.nodes, n.b);
         if (ix.kind == node::AST_BINARY && (ix.sval == ".." || ix.sval == "..=")) {
             return slice_pair(e, h);
@@ -907,6 +1300,24 @@ fn bounds_check_n(e: &mut context::Emitter, idx: &str, len: &str, at: i32) {
     context::out(e, ")\n");
 }
 
+// N-D bounds check: same trap code, but the message names the offending axis
+// and its length (`axis 1: index 5, length 4`).
+fn nd_bounds_check(e: &mut context::Emitter, idx: &str, len: &str,
+                   axis: &str, at: i32) {
+    let n = node::get(&e.c.nodes, at);
+    context::out(e, "  call void @lc_check_nd(i64 ");
+    context::out(e, idx);
+    context::out(e, ", i64 ");
+    context::out(e, len);
+    context::out(e, ", i64 ");
+    context::out(e, axis);
+    context::out(e, ", i64 ");
+    context::out_i64(e, n.file as i64);
+    context::out(e, ", i64 ");
+    context::out_i64(e, n.start as i64);
+    context::out(e, ")\n");
+}
+
 fn index_to_i64(e: &mut context::Emitter, idx: &str) -> &str {
     let t = e.expr_ty;
     if (types::is_untyped_lit(t)) { return idx; }
@@ -917,8 +1328,280 @@ fn index_to_i64(e: &mut context::Emitter, idx: &str) -> &str {
     return widened;
 }
 
+// The index argument handles of an INDEX node: `b` first, then `kids`.
+fn nd_index_args(e: &mut context::Emitter, n: &node::Node) -> vec::Vec<i32> {
+    let mut out: vec::Vec<i32> = vec::Vec<i32>::make();
+    if (n.b >= 0) { out.push(n.b); }
+    let mut i: usize = 0;
+    while (i < n.kids.len()) { out.push(*n.kids.get(i)); i += 1; }
+    return out;
+}
+
+fn nd_arg_is_range(e: &mut context::Emitter, h: i32) -> bool {
+    let n = node::get(&e.c.nodes, h);
+    return n.kind == node::AST_BINARY && (n.sval == ".." || n.sval == "..=");
+}
+
+fn nd_any_range(e: &mut context::Emitter, n: &node::Node) -> bool {
+    let args = nd_index_args(e, n);
+    let mut i: usize = 0;
+    while (i < args.len()) {
+        if (nd_arg_is_range(e, *args.get(i))) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+// True when this INDEX node uses N-D addressing (multi-index, ranges on an
+// N-D base, or any index on a view/NdVec).
+fn nd_is_nd_index(e: &mut context::Emitter, h: i32) -> bool {
+    let n = node::get(&e.c.nodes, h);
+    if (n.kids.len() > 0) { return true; }
+    let bt = context::node_ty(e, n.a);
+    if (types::is_ndview(&e.c.types, bt)) { return true; }
+    let mut u = bt;
+    while (types::is_ref(&e.c.types, u) || types::is_heap(&e.c.types, u)) {
+        u = types::elem(&e.c.types, u);
+    }
+    if (nd_is_ndvec(e, u)) { return true; }
+    if (nd_any_range(e, &n)) {
+        // A lone 1-D range stays on the classic slice path.
+        if (types::is_ndview(&e.c.types, bt)) { return true; }
+        if (types::nd_rank(&e.c.types, u) >= 2) { return true; }
+        if (types::nd_has_unknown(&e.c.types, u)) { return true; }
+    }
+    return false;
+}
+
+// Flat element address for a full multi-index `a[i0, i1, ...]`. Every axis
+// is bounds-checked independently against its own dimension.
+fn nd_index_addr(e: &mut context::Emitter, h: i32) -> &str {
+    let n = node::get(&e.c.nodes, h);
+    let args = nd_index_args(e, &n);
+    let info = nd_info(e, n.a);
+    if (info.dims_buf != "") {
+        // NdVec: either a slice of indices, or one index per axis with a
+        // runtime rank check folded into the per-axis bounds checks.
+        if (args.len() == 1) {
+            let at = context::node_ty(e, *args.get(0));
+            let au = types::elem(&e.c.types, at);
+            let _ = au;
+            let mut is_slice_form = false;
+            let mut tt = at;
+            while (types::is_ref(&e.c.types, tt)) { tt = types::elem(&e.c.types, tt); }
+            if (types::is_slice(&e.c.types, tt) || types::is_array(&e.c.types, tt)) { is_slice_form = true; }
+            if (is_slice_form) {
+                let mut sdata: &str = "";
+                let mut slen: &str = "";
+                if (types::is_slice(&e.c.types, tt)) {
+                    let pair = expr(e, *args.get(0));
+                    sdata = slice_data(e, pair);
+                    slen = slice_len(e, pair);
+                } else if (types::is_array(&e.c.types, tt)) {
+                    let ptr = expr(e, *args.get(0));
+                    let mut total: i32 = 1;
+                    let mut cur = tt;
+                    while (types::is_array(&e.c.types, cur)) {
+                        total *= types::array_len(&e.c.types, cur);
+                        cur = types::elem(&e.c.types, cur);
+                    }
+                    sdata = ptr;
+                    slen = const_int(e, total as i64, types::TY_ISIZE);
+                } else {
+                    let pair = expr(e, *args.get(0));
+                    sdata = slice_data(e, pair);
+                    slen = slice_len(e, pair);
+                }
+                nd_trap_if_ne(e, slen, info.dims_len, h);
+                let mut off: &str = "0";
+                // A runtime loop over the index slice, Horner-accumulating
+                // the flat offset against the runtime dims.
+                let islot = context::new_reg(e);
+                context::out(e, "  ");
+                context::out(e, islot);
+                context::out(e, " = alloca i64\n  store i64 0, ptr ");
+                context::out(e, islot);
+                context::nl(e);
+                let oslot = context::new_reg(e);
+                context::out(e, "  ");
+                context::out(e, oslot);
+                context::out(e, " = alloca i64\n  store i64 0, ptr ");
+                context::out(e, oslot);
+                context::nl(e);
+                let head = context::new_label(e, "nd.idx.head");
+                let body = context::new_label(e, "nd.idx.body");
+                let endlbl = context::new_label(e, "nd.idx.end");
+                context::out(e, "  br label %");
+                context::out(e, head);
+                context::nl(e);
+                context::out(e, head);
+                context::out(e, ":\n");
+                let cur = load(e, types::TY_ISIZE, islot);
+                let cm = cmp(e, "icmp slt", types::TY_ISIZE, cur, slen);
+                context::out(e, "  br i1 ");
+                context::out(e, cm);
+                context::out(e, ", label %");
+                context::out(e, body);
+                context::out(e, ", label %");
+                context::out(e, endlbl);
+                context::nl(e);
+                context::out(e, body);
+                context::out(e, ":\n");
+                // Slice elements are usize (i64); read them back plainly.
+                let elemp = gep_i8(e, sdata, bin(e, "mul", types::TY_ISIZE, cur, "8"));
+                let ival = load(e, types::TY_ISIZE, elemp);
+                let dimp = gep_i8(e, info.dims_buf, bin(e, "mul", types::TY_ISIZE, cur, "8"));
+                let dval = load(e, types::TY_ISIZE, dimp);
+                nd_bounds_check(e, ival, dval, cur, h);
+                let cur_off = load(e, types::TY_ISIZE, oslot);
+                let next_off = bin(e, "add", types::TY_ISIZE,
+                                   bin(e, "mul", types::TY_ISIZE, cur_off, dval), ival);
+                context::out(e, "  store i64 ");
+                context::out(e, next_off);
+                context::out(e, ", ptr ");
+                context::out(e, oslot);
+                context::nl(e);
+                let nxt = bin(e, "add", types::TY_ISIZE, cur, "1");
+                context::out(e, "  store i64 ");
+                context::out(e, nxt);
+                context::out(e, ", ptr ");
+                context::out(e, islot);
+                context::nl(e);
+                context::out(e, "  br label %");
+                context::out(e, head);
+                context::nl(e);
+                context::out(e, endlbl);
+                context::out(e, ":\n");
+                off = load(e, types::TY_ISIZE, oslot);
+                return array_gep_i64(e, info.ptr, info.leaf, off);
+            }
+        }
+        // One index per axis: the runtime rank must match the index count.
+        nd_trap_if_ne(e, info.dims_len, nd_const(e, args.len() as i64), h);
+        let mut off2: &str = "0";
+        let mut k: i32 = 0;
+        while (k < args.len() as i32) {
+            let ah = *args.get(k as usize);
+            let dimv = nd_dim_at(e, &info, k);
+            let idx = expr(e, ah);
+            let wide = index_to_i64(e, idx);
+            nd_bounds_check(e, wide, dimv, nd_const(e, k as i64), ah);
+            if (k == 0) { off2 = wide; }
+            else { off2 = bin(e, "add", types::TY_ISIZE, bin(e, "mul", types::TY_ISIZE, off2, dimv), wide); }
+            k += 1;
+        }
+        return array_gep_i64(e, info.ptr, info.leaf, off2);
+    }
+    let mut off3: &str = "0";
+    let mut first = true;
+    let mut k2: i32 = 0;
+    while (k2 < args.len() as i32) {
+        let ah = *args.get(k2 as usize);
+        let dimv = info.dims.get(k2 as usize).as_str();
+        let idx = expr(e, ah);
+        let wide = index_to_i64(e, idx);
+        nd_bounds_check(e, wide, dimv, nd_const(e, k2 as i64), ah);
+        let stride = info.strides.get(k2 as usize).as_str();
+        let mut term: &str = wide;
+        if (stride != "1") { term = bin(e, "mul", types::TY_ISIZE, wide, stride); }
+        if (first) { off3 = term; first = false; }
+        else { off3 = bin(e, "add", types::TY_ISIZE, off3, term); }
+        k2 += 1;
+    }
+    return array_gep_i64(e, info.ptr, info.leaf, off3);
+}
+
+// Address of a slicing index `a[i, .., lo..hi]`: builds the resulting view
+// (or plain slice pair when the checker collapsed the type to CTY_SLICE).
+fn ndview_addr(e: &mut context::Emitter, h: i32) -> &str {
+    let n = node::get(&e.c.nodes, h);
+    let args = nd_index_args(e, &n);
+    let info = nd_info(e, n.a);
+    let esz = types::size(info.leaf, &mut e.c.types);
+    let mut ptr: &str = info.ptr;
+    let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut strides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+    let mut k: i32 = 0;
+    while (k < args.len() as i32) {
+        let ah = *args.get(k as usize);
+        let dimv = nd_dim_at(e, &info, k);
+        let mut stride: &str = "1";
+        if (info.dims_buf == "") { stride = info.strides.get(k as usize).as_str(); }
+        if (nd_arg_is_range(e, ah)) {
+            let rn = node::get(&e.c.nodes, ah);
+            let mut lo: &str = "0";
+            if (rn.a >= 0) {
+                let lv = expr(e, rn.a);
+                lo = index_to_i64(e, lv);
+                nd_bounds_check(e, lo, dimv, nd_const(e, k as i64), ah);
+            }
+            let mut hi: &str = dimv;
+            let mut hi_excl = dimv;
+            if (rn.b >= 0) {
+                let hv = expr(e, rn.b);
+                hi = index_to_i64(e, hv);
+                if (rn.sval == "..=") { hi = bin(e, "add", types::TY_ISIZE, hi, "1"); }
+                hi_excl = hi;
+                let dimp1 = bin(e, "add", types::TY_ISIZE, dimv, "1");
+                nd_bounds_check(e, hi_excl, dimp1, nd_const(e, k as i64), ah);
+            }
+            let mut len_out: &str = hi;
+            if (lo != "0") { len_out = bin(e, "sub", types::TY_ISIZE, hi, lo); }
+            if (lo != "0") {
+                let mut byteoff = lo;
+                if (stride != "1") { byteoff = bin(e, "mul", types::TY_ISIZE, byteoff, stride); }
+                if (esz != 1) { byteoff = bin(e, "mul", types::TY_ISIZE, byteoff, nd_const(e, esz as i64)); }
+                ptr = gep_i8(e, ptr, byteoff);
+            }
+            dims.push(nd_copy_ssa(len_out));
+            strides.push(nd_copy_ssa(stride));
+        } else {
+            let idx = expr(e, ah);
+            let wide = index_to_i64(e, idx);
+            nd_bounds_check(e, wide, dimv, nd_const(e, k as i64), ah);
+            let mut byteoff = wide;
+            if (stride != "1") { byteoff = bin(e, "mul", types::TY_ISIZE, byteoff, stride); }
+            if (esz != 1) { byteoff = bin(e, "mul", types::TY_ISIZE, byteoff, nd_const(e, esz as i64)); }
+            ptr = gep_i8(e, ptr, byteoff);
+        }
+        k += 1;
+    }
+    let rty = context::node_ty(e, h);
+    if (types::type_kind(&e.c.types, rty) == types::CTY_SLICE) {
+        let slot = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, slot);
+        context::out(e, " = alloca %slice\n");
+        let f0 = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, f0);
+        context::out(e, " = getelementptr inbounds %slice, ptr ");
+        context::out(e, slot);
+        context::out(e, ", i32 0, i32 0\n");
+        context::out(e, "  store ptr ");
+        context::out(e, ptr);
+        context::out(e, ", ptr ");
+        context::out(e, f0);
+        context::nl(e);
+        let f1 = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, f1);
+        context::out(e, " = getelementptr inbounds %slice, ptr ");
+        context::out(e, slot);
+        context::out(e, ", i32 0, i32 1\n");
+        context::out(e, "  store i64 ");
+        context::out(e, dims.get(0).as_str());
+        context::out(e, ", ptr ");
+        context::out(e, f1);
+        context::nl(e);
+        return slot;
+    }
+    return nd_store_view(e, rty, ptr, &dims, &strides);
+}
+
 fn index_addr(e: &mut context::Emitter, h: i32) -> &str {
     let n = node::get(&e.c.nodes, h);
+    if (nd_is_nd_index(e, h)) { return nd_index_addr(e, h); }
     let base = node::get(&e.c.nodes, n.a);
     let mut bt = base.ty;
     if (types::type_kind(&e.c.types, bt) == types::CTY_SLICE) {
@@ -1297,6 +1980,348 @@ fn method_call(e: &mut context::Emitter, h: i32, callee_h: i32,
         let pair = expr(e, callee.a);
         e.expr_ty = retty;
         return pair;
+    }
+    // Built-in N-D dimension methods (markers 21..28, set by the checker).
+    if (marker >= 21 && marker <= 28) {
+        let info = nd_info(e, callee.a);
+        if (marker == 22) {
+            e.expr_ty = types::TY_USIZE;
+            if (info.dims_buf != "") { return info.dims_len; }
+            return nd_const(e, info.rank as i64);
+        }
+        if (marker == 23) {
+            e.expr_ty = types::TY_USIZE;
+            if (info.total != "") { return info.total; }
+            let mut acc: &str = "1";
+            let mut first23 = true;
+            let mut i23: usize = 0;
+            while (i23 < info.dims.len()) {
+                if (first23) { acc = info.dims.get(i23).as_str(); first23 = false; }
+                else { acc = bin(e, "mul", types::TY_ISIZE, acc, info.dims.get(i23).as_str()); }
+                i23 += 1;
+            }
+            return acc;
+        }
+        if (marker == 21) {
+            let av = expr(e, *args.get(0));
+            let axis = index_to_i64(e, av);
+            e.expr_ty = types::TY_USIZE;
+            if (info.dims_buf != "") {
+                bounds_check_n(e, axis, info.dims_len, *args.get(0));
+                let off = bin(e, "mul", types::TY_ISIZE, axis, "8");
+                let a = gep_i8(e, info.dims_buf, off);
+                return load(e, types::TY_ISIZE, a);
+            }
+            bounds_check_n(e, axis, nd_const(e, info.rank as i64), *args.get(0));
+            let mut acc21: &str = info.dims.get(0).as_str();
+            let mut i21: i32 = 1;
+            while (i21 < info.rank) {
+                let c21 = cmp(e, "icmp eq", types::TY_ISIZE, axis, nd_const(e, i21 as i64));
+                let r21 = context::new_reg(e);
+                context::out(e, "  ");
+                context::out(e, r21);
+                context::out(e, " = select i1 ");
+                context::out(e, c21);
+                context::out(e, ", i64 ");
+                context::out(e, info.dims.get(i21 as usize).as_str());
+                context::out(e, ", i64 ");
+                context::out(e, acc21);
+                context::nl(e);
+                acc21 = r21;
+                i21 += 1;
+            }
+            return acc21;
+        }
+        if (marker == 24) {
+            e.expr_ty = retty;
+            if (info.dims_buf != "") {
+                let slot = context::new_reg(e);
+                context::out(e, "  ");
+                context::out(e, slot);
+                context::out(e, " = alloca %slice\n");
+                let f0 = context::new_reg(e);
+                context::out(e, "  ");
+                context::out(e, f0);
+                context::out(e, " = getelementptr inbounds %slice, ptr ");
+                context::out(e, slot);
+                context::out(e, ", i32 0, i32 0\n  store ptr ");
+                context::out(e, info.dims_buf);
+                context::out(e, ", ptr ");
+                context::out(e, f0);
+                context::nl(e);
+                let f1 = context::new_reg(e);
+                context::out(e, "  ");
+                context::out(e, f1);
+                context::out(e, " = getelementptr inbounds %slice, ptr ");
+                context::out(e, slot);
+                context::out(e, ", i32 0, i32 1\n  store i64 ");
+                context::out(e, info.dims_len);
+                context::out(e, ", ptr ");
+                context::out(e, f1);
+                context::nl(e);
+                return slot;
+            }
+            let slot = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, slot);
+            context::out(e, " = alloca ");
+            context::out(e, context::type_name(e, retty));
+            context::nl(e);
+            let mut i24: usize = 0;
+            while (i24 < info.dims.len()) {
+                let a = array_gep_i64(e, slot, types::TY_USIZE, nd_const(e, i24 as i64));
+                context::out(e, "  store i64 ");
+                context::out(e, info.dims.get(i24).as_str());
+                context::out(e, ", ptr ");
+                context::out(e, a);
+                context::nl(e);
+                i24 += 1;
+            }
+            return slot;
+        }
+        if (marker == 25 || marker == 26) {
+            let rank = types::ndview_rank(&e.c.types, retty);
+            e.expr_ty = retty;
+            if (info.dims_buf != "") {
+                nd_trap_if_ne(e, info.dims_len, nd_const(e, rank as i64), h);
+                let mut dims25: vec::Vec<str::String> = vec::Vec<str::String>::make();
+                let mut i25: i32 = 0;
+                while (i25 < rank) { dims25.push(nd_copy_ssa(nd_dim_at(e, &info, i25))); i25 += 1; }
+                let strides25 = nd_suffix_strides(e, &dims25);
+                return nd_store_view(e, retty, info.ptr, &dims25, &strides25);
+            }
+            return nd_store_view(e, retty, info.ptr, &info.dims, &info.strides);
+        }
+        if (marker == 27) {
+            e.expr_ty = retty;
+            let mut total27: &str = info.total;
+            if (total27 == "") {
+                total27 = "1";
+                let mut first27 = true;
+                let mut i27: usize = 0;
+                while (i27 < info.dims.len()) {
+                    if (first27) { total27 = info.dims.get(i27).as_str(); first27 = false; }
+                    else { total27 = bin(e, "mul", types::TY_ISIZE, total27, info.dims.get(i27).as_str()); }
+                    i27 += 1;
+                }
+            }
+            let mut ok27: &str = "true";
+            if (info.contig == 0) {
+                let exp_strides = nd_suffix_strides(e, &info.dims);
+                ok27 = cmp(e, "icmp eq", types::TY_ISIZE, info.strides.get(0).as_str(), exp_strides.get(0).as_str());
+                let mut i27b: usize = 1;
+                while (i27b < info.dims.len()) {
+                    let c27 = cmp(e, "icmp eq", types::TY_ISIZE,
+                                  info.strides.get(i27b).as_str(), exp_strides.get(i27b).as_str());
+                    ok27 = bin(e, "and", types::TY_BOOL, ok27, c27);
+                    i27b += 1;
+                }
+            }
+            let has_vi = types::find_member(&e.c.types, retty, "Has");
+            let slot = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, slot);
+            context::out(e, " = alloca ");
+            context::out(e, context::type_name(e, retty));
+            context::nl(e);
+            context::out(e, "  store ");
+            context::out(e, context::type_name(e, retty));
+            context::out(e, " zeroinitializer, ptr ");
+            context::out(e, slot);
+            context::nl(e);
+            let haslbl = context::new_label(e, "asflat.has");
+            let emptylbl = context::new_label(e, "asflat.empty");
+            let done27 = context::new_label(e, "asflat.done");
+            context::out(e, "  br i1 ");
+            context::out(e, ok27);
+            context::out(e, ", label %");
+            context::out(e, haslbl);
+            context::out(e, ", label %");
+            context::out(e, emptylbl);
+            context::nl(e);
+            let mut evi: i32 = 0;
+            if (has_vi >= 0) { evi = has_vi; }
+            let pid = types::member_type(&e.c.types, retty, evi);
+            let empty_vi = 1 - evi;
+            context::out(e, haslbl);
+            context::out(e, ":\n");
+            let tp = struct_gep(e, slot, retty, 0);
+            context::out(e, "  store i32 ");
+            context::out_i64(e, evi as i64);
+            context::out(e, ", ptr ");
+            context::out(e, tp);
+            context::nl(e);
+            let paddr = offset_addr(e, slot, 8 + types::field_offset(pid, 0, &mut e.c.types));
+            let spair = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, spair);
+            context::out(e, " = alloca %slice\n");
+            let sf0 = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, sf0);
+            context::out(e, " = getelementptr inbounds %slice, ptr ");
+            context::out(e, spair);
+            context::out(e, ", i32 0, i32 0\n  store ptr ");
+            context::out(e, info.ptr);
+            context::out(e, ", ptr ");
+            context::out(e, sf0);
+            context::nl(e);
+            let sf1 = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, sf1);
+            context::out(e, " = getelementptr inbounds %slice, ptr ");
+            context::out(e, spair);
+            context::out(e, ", i32 0, i32 1\n  store i64 ");
+            context::out(e, total27);
+            context::out(e, ", ptr ");
+            context::out(e, sf1);
+            context::nl(e);
+            store_value(e, paddr, types::member_type(&e.c.types, pid, 0), spair);
+            context::out(e, "  br label %");
+            context::out(e, done27);
+            context::nl(e);
+            context::out(e, emptylbl);
+            context::out(e, ":\n");
+            let etp = struct_gep(e, slot, retty, 0);
+            context::out(e, "  store i32 ");
+            context::out_i64(e, empty_vi as i64);
+            context::out(e, ", ptr ");
+            context::out(e, etp);
+            context::nl(e);
+            context::out(e, "  br label %");
+            context::out(e, done27);
+            context::nl(e);
+            context::out(e, done27);
+            context::out(e, ":\n");
+            e.terminated = 0;
+            return slot;
+        }
+        if (marker == 28) {
+            let av = expr(e, *args.get(0));
+            let axis = index_to_i64(e, av);
+            let out_rank = types::ndview_rank(&e.c.types, retty);
+            let mut src_rank: i32 = info.dims.len() as i32;
+            if (info.dims_buf != "") { src_rank = out_rank + 1; }
+            bounds_check_n(e, axis, nd_const(e, src_rank as i64), *args.get(0));
+            let mut sdim: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut sstride: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut i28: i32 = 0;
+            while (i28 < src_rank) {
+                if (info.dims_buf != "") {
+                    sdim.push(nd_copy_ssa(nd_dim_at(e, &info, i28)));
+                } else {
+                    sdim.push(nd_copy_ssa(info.dims.get(i28 as usize).as_str()));
+                }
+                i28 += 1;
+            }
+            if (info.dims_buf != "") {
+                nd_trap_if_ne(e, info.dims_len, nd_const(e, src_rank as i64), h);
+                sstride = nd_suffix_strides(e, &sdim);
+            } else {
+                let mut i28s: i32 = 0;
+                while (i28s < src_rank) {
+                    sstride.push(nd_copy_ssa(info.strides.get(i28s as usize).as_str()));
+                    i28s += 1;
+                }
+            }
+            let mut dims28: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut strides28: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut j28: i32 = 0;
+            while (j28 < out_rank) {
+                let keepc = cmp(e, "icmp sle", types::TY_ISIZE, axis, nd_const(e, j28 as i64));
+                dims28.push(nd_copy_ssa(nd_select_i64(e, keepc,
+                    sdim.get((j28 + 1) as usize).as_str(), sdim.get(j28 as usize).as_str())));
+                strides28.push(nd_copy_ssa(nd_select_i64(e, keepc,
+                    sstride.get((j28 + 1) as usize).as_str(), sstride.get(j28 as usize).as_str())));
+                j28 += 1;
+            }
+            e.expr_ty = retty;
+            return nd_store_view(e, retty, info.ptr, &dims28, &strides28);
+        }
+    }
+    // `view.split_axis_mut(axis, at)` -> `[&mut [T; _, ...]; 2]`, two
+    // non-overlapping mutable sub-views along `axis` (split before `at`).
+    if (marker == 32) {
+        let info = nd_info(e, callee.a);
+        let rank = info.dims.len() as i32;
+        let av = expr(e, *args.get(0));
+        let axis = index_to_i64(e, av);
+        bounds_check_n(e, axis, nd_const(e, rank as i64), h);
+        let iv = expr(e, *args.get(1));
+        let idx = index_to_i64(e, iv);
+        let mut dim_axis: &str = info.dims.get(0).as_str();
+        let mut stride_axis: &str = info.strides.get(0).as_str();
+        let mut k: i32 = 1;
+        while (k < rank) {
+            let c = cmp(e, "icmp eq", types::TY_ISIZE, axis, nd_const(e, k as i64));
+            dim_axis = nd_select_i64(e, c, info.dims.get(k as usize).as_str(), dim_axis);
+            stride_axis = nd_select_i64(e, c, info.strides.get(k as usize).as_str(), stride_axis);
+            k += 1;
+        }
+        // The split point may be 0..=dim.
+        let dimp1 = bin(e, "add", types::TY_ISIZE, dim_axis, "1");
+        nd_bounds_check(e, idx, dimp1, axis, *args.get(1));
+        let rem = bin(e, "sub", types::TY_ISIZE, dim_axis, idx);
+        let esz = types::size(info.leaf, &mut e.c.types);
+        let mut off = idx;
+        if (stride_axis != "1") { off = bin(e, "mul", types::TY_ISIZE, off, stride_axis); }
+        if (esz != 1) { off = bin(e, "mul", types::TY_ISIZE, off, nd_const(e, esz as i64)); }
+        let ptr1 = gep_i8(e, info.ptr, off);
+        let mut dims0: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut dims1: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut strides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut i: i32 = 0;
+        while (i < rank) {
+            let is_ax = cmp(e, "icmp eq", types::TY_ISIZE, axis, nd_const(e, i as i64));
+            let di = info.dims.get(i as usize).as_str();
+            dims0.push(nd_copy_ssa(nd_select_i64(e, is_ax, idx, di)));
+            dims1.push(nd_copy_ssa(nd_select_i64(e, is_ax, rem, di)));
+            strides.push(nd_copy_ssa(info.strides.get(i as usize).as_str()));
+            i += 1;
+        }
+        let view_ty = types::elem(&e.c.types, retty);
+        let v0 = nd_store_view(e, view_ty, info.ptr, &dims0, &strides);
+        let v1 = nd_store_view(e, view_ty, ptr1, &dims1, &strides);
+        let arr = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, arr);
+        context::out(e, " = alloca ");
+        context::out(e, context::type_name(e, retty));
+        context::nl(e);
+        let a0 = array_gep_i64(e, arr, view_ty, const_int(e, 0, types::TY_USIZE));
+        store_value(e, a0, view_ty, v0);
+        let a1 = array_gep_i64(e, arr, view_ty, const_int(e, 1, types::TY_USIZE));
+        store_value(e, a1, view_ty, v1);
+        e.expr_ty = retty;
+        return arr;
+    }
+    // Built-in integer `min`/`max`.
+    if (marker == 29 || marker == 30) {
+        let recv_v = expr(e, callee.a);
+        let rty = e.expr_ty;
+        let arg_v = expr(e, *args.get(0));
+        let mut cmp_op = "icmp slt";
+        if (types::is_unsigned(rty)) {
+            if (marker == 29) { cmp_op = "icmp ult"; }
+            else { cmp_op = "icmp ugt"; }
+        } else if (marker == 30) { cmp_op = "icmp sgt"; }
+        let cond_mm = cmp(e, cmp_op, rty, recv_v, arg_v);
+        let r = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, r);
+        context::out(e, " = select i1 ");
+        context::out(e, cond_mm);
+        context::out(e, ", ");
+        context::out(e, context::type_name(e, rty));
+        context::out(e, " ");
+        context::out(e, recv_v);
+        context::out(e, ", ");
+        context::out(e, context::type_name(e, rty));
+        context::out(e, " ");
+        context::out(e, arg_v);
+        context::nl(e);
+        e.expr_ty = rty;
+        return r;
     }
     // Raw-pointer toolbox.
     if (marker == 3) {
@@ -1819,7 +2844,7 @@ fn expr_array_lit(e: &mut context::Emitter, h: i32) -> &str {
     context::out(e, " = alloca ");
     context::out(e, context::type_name(e, ty));
     context::nl(e);
-    if (n.kids.len() > 0) {
+    if (n.kids.len() > 0 && n.a < 0) {
         let mut i: usize = 0;
         while (i < n.kids.len()) {
             let v = expr(e, *n.kids.get(i));
@@ -1829,14 +2854,22 @@ fn expr_array_lit(e: &mut context::Emitter, h: i32) -> &str {
             i += 1;
         }
     } else if (n.a >= 0) {
-        let count = types::array_len(&e.c.types, ty);
+        // Repeat fill over the flat leaf span: `[v; 2, 3]` fills all six
+        // leaves row-major (the nested LLVM array is one flat block).
+        let leaf = types::nd_leaf(&e.c.types, ty);
+        let mut total: i32 = 1;
+        let mut cur_t = ty;
+        while (types::is_array(&e.c.types, cur_t)) {
+            total *= types::array_len(&e.c.types, cur_t);
+            cur_t = types::elem(&e.c.types, cur_t);
+        }
+        let count = total;
         let v = expr(e, n.a);
         if (count <= 64) {
             let mut i: usize = 0;
             while (i < count as usize) {
-                let idx = const_int(e, i as i64, types::TY_USIZE);
-                let a = array_gep_i64(e, slot, et, idx);
-                store_value(e, a, et, v);
+                let a = array_gep_i64(e, slot, leaf, const_int(e, i as i64, types::TY_USIZE));
+                store_value(e, a, leaf, v);
                 i += 1;
             }
         } else {
@@ -1867,8 +2900,8 @@ fn expr_array_lit(e: &mut context::Emitter, h: i32) -> &str {
             context::out(e, bodylbl);
             context::out(e, ":\n");
             let c3 = load(e, types::TY_ISIZE, cslot);
-            let a = array_gep_i64(e, slot, et, c3);
-            store_value(e, a, et, v);
+            let a = array_gep_i64(e, slot, leaf, c3);
+            store_value(e, a, leaf, v);
             let c2 = bin(e, "add", types::TY_ISIZE, c3, "1");
             context::out(e, "  store i64 ");
             context::out(e, c2);
@@ -1957,6 +2990,9 @@ fn expr_borrow(e: &mut context::Emitter, h: i32) -> &str {
     let n = node::get(&e.c.nodes, h);
     if (n.a >= 0) {
         let ix = node::get(&e.c.nodes, n.a);
+        if (ix.kind == node::AST_INDEX && nd_is_nd_index(e, n.a)) {
+            return place_addr(e, n.a);
+        }
         if (ix.kind == node::AST_INDEX && ix.b >= 0) {
             let r = node::get(&e.c.nodes, ix.b);
             if (r.kind == node::AST_BINARY && (r.sval == ".." || r.sval == "..=")) {
@@ -1965,8 +3001,79 @@ fn expr_borrow(e: &mut context::Emitter, h: i32) -> &str {
         }
     }
     let ty = context::node_ty(e, h);
-    if (types::type_kind(&e.c.types, ty) == types::CTY_SLICE
-        || types::type_kind(&e.c.types, ty) == types::CTY_STRREF) {
+    if (types::is_ndview(&e.c.types, ty)) {
+        let inner = node::get(&e.c.nodes, n.a);
+        if (inner.kind == node::AST_INDEX && nd_is_nd_index(e, n.a)) {
+            let r = place_addr(e, n.a);
+            e.expr_ty = ty;
+            return r;
+        }
+        let info = nd_info(e, n.a);
+        let rank = types::ndview_rank(&e.c.types, ty);
+        if (info.dims_buf != "") {
+            nd_trap_if_ne(e, info.dims_len, nd_const(e, rank as i64), h);
+            let mut dims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut i: i32 = 0;
+            while (i < rank) { dims.push(nd_copy_ssa(nd_dim_at(e, &info, i))); i += 1; }
+            let strides = nd_suffix_strides(e, &dims);
+            let res = nd_store_view(e, ty, info.ptr, &dims, &strides);
+            e.expr_ty = ty;
+            return res;
+        }
+        let res2 = nd_store_view(e, ty, info.ptr, &info.dims, &info.strides);
+        e.expr_ty = ty;
+        return res2;
+    }
+    if (types::type_kind(&e.c.types, ty) == types::CTY_SLICE) {
+        // `&array` / `&heap_array` in a slice position: wrap the whole array
+        // as one contiguous slice view instead of returning a bare pointer.
+        let it = context::node_ty(e, n.a);
+        if (types::is_array(&e.c.types, it)) {
+            let ptr = expr(e, n.a);
+            let mut total: i32 = 1;
+            let mut cur = it;
+            while (types::is_array(&e.c.types, cur)) {
+                total *= types::array_len(&e.c.types, cur);
+                cur = types::elem(&e.c.types, cur);
+            }
+            let len = const_int(e, total as i64, types::TY_ISIZE);
+            let slot = slice_pair_make(e, ptr, len);
+            e.expr_ty = ty;
+            return slot;
+        }
+        if (types::type_kind(&e.c.types, it) == types::CTY_HEAP) {
+            let inner = types::elem(&e.c.types, it);
+            if (types::is_array(&e.c.types, inner)) {
+                let ptr = expr(e, n.a);
+                let mut len: &str = "1";
+                if (types::nd_has_unknown(&e.c.types, inner)) {
+                    let rank = types::nd_rank(&e.c.types, inner);
+                    let base = gep_i8(e, ptr, nd_const(e, -(8 * rank) as i64));
+                    let mut i: i32 = 0;
+                    while (i < rank) {
+                        let dv = nd_load_i64_at(e, base, 8 * i);
+                        if (i == 0) { len = dv; }
+                        else { len = bin(e, "mul", types::TY_ISIZE, len, dv); }
+                        i += 1;
+                    }
+                } else {
+                    let mut total: i32 = 1;
+                    let mut cur = inner;
+                    while (types::is_array(&e.c.types, cur)) {
+                        total *= types::array_len(&e.c.types, cur);
+                        cur = types::elem(&e.c.types, cur);
+                    }
+                    len = const_int(e, total as i64, types::TY_ISIZE);
+                }
+                let slot = slice_pair_make(e, ptr, len);
+                e.expr_ty = ty;
+                return slot;
+            }
+        }
+        e.expr_ty = ty;
+        return expr(e, n.a);
+    }
+    if (types::type_kind(&e.c.types, ty) == types::CTY_STRREF) {
         e.expr_ty = ty;
         return expr(e, n.a);
     }
@@ -2005,6 +3112,103 @@ fn expr_heap(e: &mut context::Emitter, h: i32) -> &str {
     let n = node::get(&e.c.nodes, h);
     let mut et = types::elem(&e.c.types, context::node_ty(e, h));
     if (et == 0) { et = context::node_ty(e, n.a); }
+    // Runtime-dimension array: `heap([v; d0, d1, ...])` with a non-constant
+    // dimension. One flat allocation: a header of the dimensions (i64 each)
+    // followed by the row-major elements. Multiplications are overflow-
+    // checked (T-OVERFLOW); negative dimensions trap the same way.
+    if (types::nd_has_unknown(&e.c.types, et) && n.a >= 0) {
+        let lit = node::get(&e.c.nodes, n.a);
+        if (lit.kind == node::AST_ARRAY_LIT && lit.a >= 0) {
+            let mut dim_hs: vec::Vec<i32> = vec::Vec<i32>::make();
+            if (lit.b >= 0) { dim_hs.push(lit.b); }
+            let mut di: usize = 0;
+            while (di < lit.kids.len()) { dim_hs.push(*lit.kids.get(di)); di += 1; }
+            let rank = dim_hs.len() as i32;
+            let leaf = types::nd_leaf(&e.c.types, et);
+            let esz = types::size(leaf, &mut e.c.types);
+            let mut dim_ssa: vec::Vec<str::String> = vec::Vec<str::String>::make();
+            let mut total: &str = "1";
+            let mut k: usize = 0;
+            while (k < dim_hs.len()) {
+                let dh = *dim_hs.get(k);
+                let dv = expr(e, dh);
+                let wide = index_to_i64(e, dv);
+                if (k == 0 && dim_hs.len() == 1) {
+                    nd_trap_if_neg(e, wide, dh);
+                    total = wide;
+                } else {
+                    nd_trap_if_neg(e, wide, dh);
+                    total = overflow_op(e, "mul", types::TY_ISIZE, h, total, wide);
+                }
+                dim_ssa.push(nd_copy_ssa(wide));
+                k += 1;
+            }
+            let data_bytes = overflow_op(e, "mul", types::TY_ISIZE, h, total,
+                                         const_int(e, esz as i64, types::TY_ISIZE));
+            let bytes = bin(e, "add", types::TY_ISIZE, data_bytes,
+                            nd_const(e, (8 * rank) as i64));
+            let base = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, base);
+            context::out(e, " = call ptr @lc_alloc(i64 ");
+            context::out(e, bytes);
+            context::out(e, ")\n");
+            let mut j: usize = 0;
+            while (j < dim_ssa.len()) {
+                let a = offset_addr(e, base, 8 * j as i32);
+                context::out(e, "  store i64 ");
+                context::out(e, dim_ssa.get(j).as_str());
+                context::out(e, ", ptr ");
+                context::out(e, a);
+                context::nl(e);
+                j += 1;
+            }
+            let data = offset_addr(e, base, 8 * rank);
+            let v = expr(e, lit.a);
+            let islot = context::new_reg(e);
+            context::out(e, "  ");
+            context::out(e, islot);
+            context::out(e, " = alloca i64\n  store i64 0, ptr ");
+            context::out(e, islot);
+            context::nl(e);
+            let condlbl = context::new_label(e, "ndfill.cond");
+            let bodylbl = context::new_label(e, "ndfill.body");
+            let endlbl = context::new_label(e, "ndfill.end");
+            context::out(e, "  br label %");
+            context::out(e, condlbl);
+            context::nl(e);
+            context::out(e, condlbl);
+            context::out(e, ":\n");
+            let cur = load(e, types::TY_ISIZE, islot);
+            let cm = int_cmp(e, "<", types::TY_ISIZE, cur, total);
+            context::out(e, "  br i1 ");
+            context::out(e, cm);
+            context::out(e, ", label %");
+            context::out(e, bodylbl);
+            context::out(e, ", label %");
+            context::out(e, endlbl);
+            context::nl(e);
+            context::out(e, bodylbl);
+            context::out(e, ":\n");
+            let c3 = load(e, types::TY_ISIZE, islot);
+            let off = bin(e, "mul", types::TY_ISIZE, c3, const_int(e, esz as i64, types::TY_ISIZE));
+            let a2 = gep_i8(e, data, off);
+            store_value(e, a2, leaf, v);
+            let c2 = bin(e, "add", types::TY_ISIZE, c3, "1");
+            context::out(e, "  store i64 ");
+            context::out(e, c2);
+            context::out(e, ", ptr ");
+            context::out(e, islot);
+            context::nl(e);
+            context::out(e, "  br label %");
+            context::out(e, condlbl);
+            context::nl(e);
+            context::out(e, endlbl);
+            context::out(e, ":\n");
+            e.expr_ty = context::node_ty(e, h);
+            return data;
+        }
+    }
     let raw_ptr = context::new_reg(e);
     context::out(e, "  ");
     context::out(e, raw_ptr);
@@ -2684,8 +3888,273 @@ fn stmt_for_range(e: &mut context::Emitter, h: i32) {
     e.terminated = 0;
 }
 
+// Element address for flat iteration counter `flat` (row-major decomposition
+// for strided views; a plain scaled pointer when contiguous).
+fn nd_flat_addr(e: &mut context::Emitter, info: &NdInfo, flat: &str) -> &str {
+    let esz = types::size(info.leaf, &mut e.c.types);
+    if (info.contig == 1 && info.dims_buf == "") {
+        let off = bin(e, "mul", types::TY_ISIZE, flat, nd_const(e, esz as i64));
+        return gep_i8(e, info.ptr, off);
+    }
+    if (info.dims_buf != "") {
+        let off = bin(e, "mul", types::TY_ISIZE, flat, nd_const(e, esz as i64));
+        return gep_i8(e, info.ptr, off);
+    }
+    let mut tmp: &str = flat;
+    let mut off2: &str = "0";
+    let mut first = true;
+    let mut k: i32 = info.rank - 1;
+    while (k >= 0) {
+        let dimv = info.dims.get(k as usize).as_str();
+        let coord = bin(e, "srem", types::TY_ISIZE, tmp, dimv);
+        tmp = bin(e, "sdiv", types::TY_ISIZE, tmp, dimv);
+        let stride = info.strides.get(k as usize).as_str();
+        let mut term: &str = coord;
+        if (stride != "1") { term = bin(e, "mul", types::TY_ISIZE, coord, stride); }
+        if (first) { off2 = term; first = false; }
+        else { off2 = bin(e, "add", types::TY_ISIZE, off2, term); }
+        k -= 1;
+    }
+    let byteoff = bin(e, "mul", types::TY_ISIZE, off2, nd_const(e, esz as i64));
+    return gep_i8(e, info.ptr, byteoff);
+}
+
+// `for (x : nd_value)` over views/arrays/heaps/NdVec (ival 2: leaves as &T or
+// values, ival 3: axis sub-views), row-major.
+fn stmt_for_nd(e: &mut context::Emitter, h: i32) {
+    let n = node::get(&e.c.nodes, h);
+    let elem_ty = context::node_ty(e, h);
+    // Axis iteration: `for (row : grid.axis(k))`. The iterable is the axis()
+    // call itself; iterate dim k and hand out one rank-1 view per step.
+    let seq = node::get(&e.c.nodes, n.a);
+    if (n.ival == 3 && seq.kind == node::AST_CALL && seq.ival == 28) {
+        let callee = node::get(&e.c.nodes, seq.a);
+        let info = nd_info(e, callee.a);
+        let av = expr(e, *seq.kids.get(0));
+        let axis = index_to_i64(e, av);
+        let out_rank = types::ndview_rank(&e.c.types, elem_ty);
+        let mut src_rank: i32 = info.dims.len() as i32;
+        if (info.dims_buf != "") { src_rank = out_rank + 1; }
+        bounds_check_n(e, axis, nd_const(e, src_rank as i64), *seq.kids.get(0));
+        // Source dims and strides as SSA strings (NdVec dims are runtime).
+        let mut sdim: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut sstride: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut i_sd: i32 = 0;
+        while (i_sd < src_rank) {
+            if (info.dims_buf != "") {
+                sdim.push(nd_copy_ssa(nd_dim_at(e, &info, i_sd)));
+            } else {
+                sdim.push(nd_copy_ssa(info.dims.get(i_sd as usize).as_str()));
+            }
+            i_sd += 1;
+        }
+        if (info.dims_buf != "") {
+            nd_trap_if_ne(e, info.dims_len, nd_const(e, src_rank as i64), h);
+            sstride = nd_suffix_strides(e, &sdim);
+        } else {
+            let mut i_ss: i32 = 0;
+            while (i_ss < src_rank) {
+                sstride.push(nd_copy_ssa(info.strides.get(i_ss as usize).as_str()));
+                i_ss += 1;
+            }
+        }
+        // `dims[axis]` by a select chain over the compile-time rank.
+        let mut dim_axis: &str = sdim.get(0).as_str();
+        let mut i_sel: i32 = 1;
+        while (i_sel < src_rank) {
+            let csel = cmp(e, "icmp eq", types::TY_ISIZE, axis, nd_const(e, i_sel as i64));
+            dim_axis = nd_select_i64(e, csel, sdim.get(i_sel as usize).as_str(), dim_axis);
+            i_sel += 1;
+        }
+        let total_a = nd_copy_ssa(dim_axis);
+        let islot = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, islot);
+        context::out(e, " = alloca i64\n  store i64 0, ptr ");
+        context::out(e, islot);
+        context::nl(e);
+        let head = context::new_label(e, "ndfor.head");
+        let body = context::new_label(e, "ndfor.body");
+        let steplbl = context::new_label(e, "ndfor.step");
+        let endlbl = context::new_label(e, "ndfor.end");
+        context::out(e, "  br label %");
+        context::out(e, head);
+        context::nl(e);
+        context::out(e, head);
+        context::out(e, ":\n");
+        let cur = load(e, types::TY_ISIZE, islot);
+        let cm = cmp(e, "icmp slt", types::TY_ISIZE, cur, total_a.as_str());
+        context::out(e, "  br i1 ");
+        context::out(e, cm);
+        context::out(e, ", label %");
+        context::out(e, body);
+        context::out(e, ", label %");
+        context::out(e, endlbl);
+        context::nl(e);
+        context::out(e, body);
+        context::out(e, ":\n");
+        e.terminated = 0;
+        let cur2 = load(e, types::TY_ISIZE, islot);
+        // Element stride along `axis`, by a select chain over the rank.
+        let mut stride_axis: &str = sstride.get(0).as_str();
+        let mut i_s2: i32 = 1;
+        while (i_s2 < src_rank) {
+            let csel2 = cmp(e, "icmp eq", types::TY_ISIZE, axis, nd_const(e, i_s2 as i64));
+            stride_axis = nd_select_i64(e, csel2, sstride.get(i_s2 as usize).as_str(), stride_axis);
+            i_s2 += 1;
+        }
+        let esz = types::size(info.leaf, &mut e.c.types);
+        let mut off = cur2;
+        if (stride_axis != "1") { off = bin(e, "mul", types::TY_ISIZE, off, stride_axis); }
+        if (esz != 1) { off = bin(e, "mul", types::TY_ISIZE, off, nd_const(e, esz as i64)); }
+        let subptr = gep_i8(e, info.ptr, off);
+        // Result view keeps every axis except the iterated one, in order:
+        // output axis j takes source j when axis > j, else source j+1.
+        let mut sdims: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut sstrides: vec::Vec<str::String> = vec::Vec<str::String>::make();
+        let mut sj: i32 = 0;
+        while (sj < out_rank) {
+            let keepc = cmp(e, "icmp sle", types::TY_ISIZE, axis, nd_const(e, sj as i64));
+            sdims.push(nd_copy_ssa(nd_select_i64(e, keepc,
+                sdim.get((sj + 1) as usize).as_str(), sdim.get(sj as usize).as_str())));
+            sstrides.push(nd_copy_ssa(nd_select_i64(e, keepc,
+                sstride.get((sj + 1) as usize).as_str(), sstride.get(sj as usize).as_str())));
+            sj += 1;
+        }
+        let slot = nd_store_view(e, elem_ty, subptr, &sdims, &sstrides);
+        context::local_declare(e, n.sval, slot, elem_ty);
+        context::mark_live(e, n.sval);
+        e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = steplbl, .origin = n.morigin });
+        if (n.kids.len() > 0) { block(e, *n.kids.get(0)); }
+        e.loops.pop();
+        if (e.terminated == 0) {
+            context::out(e, "  br label %");
+            context::out(e, steplbl);
+            context::nl(e);
+        }
+        context::out(e, steplbl);
+        context::out(e, ":\n");
+        e.terminated = 0;
+        let cur3 = load(e, types::TY_ISIZE, islot);
+        let nxt = bin(e, "add", types::TY_ISIZE, cur3, "1");
+        context::out(e, "  store i64 ");
+        context::out(e, nxt);
+        context::out(e, ", ptr ");
+        context::out(e, islot);
+        context::nl(e);
+        context::out(e, "  br label %");
+        context::out(e, head);
+        context::nl(e);
+        context::out(e, endlbl);
+        context::out(e, ":\n");
+        e.terminated = 0;
+        return;
+    }
+    let info = nd_info(e, n.a);
+    let mut total: &str = info.total;
+    if (total == "") {
+        total = "1";
+        let mut first = true;
+        let mut i: usize = 0;
+        while (i < info.dims.len()) {
+            if (first) { total = info.dims.get(i).as_str(); first = false; }
+            else { total = bin(e, "mul", types::TY_ISIZE, total, info.dims.get(i).as_str()); }
+            i += 1;
+        }
+    }
+    let islot = context::new_reg(e);
+    context::out(e, "  ");
+    context::out(e, islot);
+    context::out(e, " = alloca i64\n  store i64 0, ptr ");
+    context::out(e, islot);
+    context::nl(e);
+    let head = context::new_label(e, "ndfor.head");
+    let body = context::new_label(e, "ndfor.body");
+    let steplbl = context::new_label(e, "ndfor.step");
+    let endlbl = context::new_label(e, "ndfor.end");
+    context::out(e, "  br label %");
+    context::out(e, head);
+    context::nl(e);
+    context::out(e, head);
+    context::out(e, ":\n");
+    let cur = load(e, types::TY_ISIZE, islot);
+    let cm = cmp(e, "icmp slt", types::TY_ISIZE, cur, total);
+    context::out(e, "  br i1 ");
+    context::out(e, cm);
+    context::out(e, ", label %");
+    context::out(e, body);
+    context::out(e, ", label %");
+    context::out(e, endlbl);
+    context::nl(e);
+    context::out(e, body);
+    context::out(e, ":\n");
+    e.terminated = 0;
+    let cur2 = load(e, types::TY_ISIZE, islot);
+    if (types::is_ref(&e.c.types, elem_ty)) {
+        // `for (x : &grid)` binds `x: &T` to each leaf's address.
+        let ea = nd_flat_addr(e, &info, cur2);
+        let rslot = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, rslot);
+        context::out(e, " = alloca ptr\n  store ptr ");
+        context::out(e, ea);
+        context::out(e, ", ptr ");
+        context::out(e, rslot);
+        context::nl(e);
+        context::local_declare(e, n.sval, rslot, elem_ty);
+        context::mark_live(e, n.sval);
+    } else {
+        let ea = nd_flat_addr(e, &info, cur2);
+        let slot = context::new_reg(e);
+        context::out(e, "  ");
+        context::out(e, slot);
+        context::out(e, " = alloca ");
+        context::out(e, context::type_name(e, elem_ty));
+        context::nl(e);
+        if (context::is_aggregate(e, elem_ty)) {
+            let _ = ea;
+            store_value(e, slot, elem_ty, ea);
+        } else {
+            let v = load(e, elem_ty, ea);
+            store_value(e, slot, elem_ty, v);
+        }
+        context::local_declare(e, n.sval, slot, elem_ty);
+        context::mark_live(e, n.sval);
+    }
+    e.loops.push(context::LoopTarget { .scope = context::local_count(e), .brk = endlbl, .cont = steplbl, .origin = n.morigin });
+    if (n.kids.len() > 0) { block(e, *n.kids.get(0)); }
+    e.loops.pop();
+    if (e.terminated == 0) {
+        context::out(e, "  br label %");
+        context::out(e, steplbl);
+        context::nl(e);
+    }
+    context::out(e, steplbl);
+    context::out(e, ":\n");
+    e.terminated = 0;
+    let cur3 = load(e, types::TY_ISIZE, islot);
+    let nxt = bin(e, "add", types::TY_ISIZE, cur3, "1");
+    context::out(e, "  store i64 ");
+    context::out(e, nxt);
+    context::out(e, ", ptr ");
+    context::out(e, islot);
+    context::nl(e);
+    context::out(e, "  br label %");
+    context::out(e, head);
+    context::nl(e);
+    context::out(e, endlbl);
+    context::out(e, ":\n");
+    e.terminated = 0;
+}
+
 fn stmt_for(e: &mut context::Emitter, h: i32) {
     let n = node::get(&e.c.nodes, h);
+    if (n.ival == 2 || n.ival == 3) {
+        context::scope_push(e);
+        stmt_for_nd(e, h);
+        context::scope_pop(e);
+        return;
+    }
     context::scope_push(e);
     // A range or an iterable has a binding name; the C-style loop does not.
     if (n.sval != "" && n.ival == 1) {

@@ -228,22 +228,22 @@ fn type03() {
 
 fn type04() {
     page("TYPE-04",
-         "The argument count or an argument type does not match the\n       function signature.",
-         "The call would otherwise pass a value the callee cannot use.",
+         "The argument count, an argument type, or the number of N-D\n       indices does not match the signature or the value's rank.",
+         "The call or index would otherwise pass a value the callee cannot\n       use, or address the wrong number of dimensions.",
          "add(1)",
-         "add(1, 2)",
-         "Generic calls infer type arguments from their value arguments.",
-         "6.3, 16.10 Code catalogue");
+         "add(1, 2); a[i, j] for a 3-D array",
+         "Generic calls infer type arguments from their value arguments;\n       multi-dimensional indexing needs exactly `rank` index arguments.",
+         "5.2, 6.3, 16.10 Code catalogue");
 }
 
 fn type05() {
     page("TYPE-05",
-         "An unsupported form was used: a conversion, a copy marking, or\n       an expression the grammar cannot type.",
+         "An unsupported form was used: a conversion, a copy marking,\n       an N-D dimension, or an expression the grammar cannot type.",
          "The compiler only accepts forms with a defined, deterministic\n       meaning in this version of the language.",
          "copy struct Owner { s: String }",
          "struct Owner { s: String }",
-         "Check the grammar note in the diagnostic for the exact constraint.",
-         "6.4, 16.10 Code catalogue");
+         "Check the grammar note in the diagnostic for the exact constraint\n       (for example, `_` dimensions need `&` or `Heap`, and runtime\n       dimensions need `heap([...])`).",
+         "5.2, 6.4, 16.10 Code catalogue");
 }
 
 fn type06() {

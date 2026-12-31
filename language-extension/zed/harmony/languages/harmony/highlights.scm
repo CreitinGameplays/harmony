@@ -120,6 +120,7 @@
 "enum" @keyword
 "methods" @keyword
 "abilities" @keyword
+"macro" @keyword
 "copy" @keyword.modifier
 "export" @keyword
 "import" @keyword.import

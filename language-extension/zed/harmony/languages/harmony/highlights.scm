@@ -70,7 +70,7 @@
 (else_clause "else" @keyword.control)
 (else_clause binding: (identifier) @variable)
 
-; Future (§20.5): scoped AST macros
+; Scoped AST macros, including the formatting macro family.
 (macro_declaration name: (identifier) @function.macro)
 (macro_parameter name: (identifier) @variable.parameter)
 (macro_kind "expr" @keyword)
@@ -80,6 +80,10 @@
 (macro_kind "ident" @keyword)
 (macro_statement "#" @keyword.operator)
 (macro_expression "#" @keyword.operator)
+(macro_statement (path_expression name: (identifier) @function.macro .))
+(macro_expression (path_expression name: (identifier) @function.macro .))
+(macro_statement (path_expression path_segment: (identifier) @function.macro .))
+(macro_expression (path_expression path_segment: (identifier) @function.macro .))
 (reserved_keyword "async" @keyword)
 (reserved_keyword "await" @keyword)
 (reserved_keyword "macro" @keyword)

@@ -10,13 +10,13 @@
 // compiler lowers print/println/eprintln to the runtime's formatting hooks.
 fn main() -> i32 {
     let name = "world";
-    println("hello, {}", name);
+    #println("hello, {}", name);
     let n: i32 = 42;
-    println("n={}", n);
-    println("hex={:x}", 48879);
-    println("pi={:.2}", 3.14159);
-    println("pad=[{:4}]", 7);
-    println("zero=[{:04}]", 42);
-    println("brace {{ }} pair");
+    #println("n={}", n);
+    #println("hex={:x}", 48879);
+    #println("pi={:.2}", 3.14159);
+    #println("pad=[{:4}]", 7);
+    #println("zero=[{:04}]", 42);
+    #println("brace {{ }} pair");
     return 0;
 }

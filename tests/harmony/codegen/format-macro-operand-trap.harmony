@@ -5,7 +5,7 @@ import "../../../library/core/str.hr";
 fn failing_value() -> char { trap("argument failed"); }
 
 fn make_sink() -> str::String {
-    print("sink evaluated");
+    #print("sink evaluated");
     return str::String::make();
 }
 

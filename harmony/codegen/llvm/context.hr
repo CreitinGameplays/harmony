@@ -6,9 +6,8 @@
 // runs of the same program produce identical IR bytes (docs/harmony.md §19.4).
 //
 // The module is deliberately small and boring: output, type spellings, the
-// local-variable environment, the string pool, and the format-string parser.
-// The lowering itself lives in `lower.hr`; the module driver lives in
-// `emit.hr`.
+// local-variable environment, and the string pool. The lowering itself lives
+// in `lower.hr`; the module driver lives in `emit.hr`.
 import "../../../library/core/str.hr";
 import "../../../library/core/vec.hr";
 import "../../ast/node.hr";
@@ -41,28 +40,6 @@ copy struct MacroTarget {
     origin: i32;
     yields: i32;
     scope: usize;     // first local declared by this expansion
-}
-
-// Format-string pieces (docs/harmony.md §15.1).
-export const FMT_LIT: i32 = 0;
-export const FMT_DISP: i32 = 1;
-export const FMT_DEBUG: i32 = 2;
-export const FMT_HEX: i32 = 3;
-
-copy struct FmtPiece {
-    kind: i32;
-    start: usize;      // literal bytes: range in `Format.lit`
-    len: usize;
-    width: i32;
-    has_width: i32;
-    prec: i32;
-    has_prec: i32;
-    zero: i32;
-}
-
-struct Format {
-    pieces: vec::Vec<FmtPiece>;
-    lit: str::String;
 }
 
 export struct Emitter {
@@ -428,110 +405,4 @@ export fn fn_symbol(e: &mut Emitter, h: i32) -> &str {
     s.push("harmony__");
     s.push(sanitize(n.sval));
     return s.as_str();
-}
-
-// ---- format strings -------------------------------------------------------
-
-fn fmt_add_lit(f: &mut Format, n: usize) {
-    if (n == 0) { return; }
-    let start = f.lit.len() - n;
-    f.pieces.push(FmtPiece {
-        .kind = FMT_LIT, .start = start, .len = n,
-        .width = 0, .has_width = 0, .prec = 0, .has_prec = 0, .zero = 0,
-    });
-}
-
-fn fmt_add_field(f: &mut Format, kind: i32) -> i32 {
-    f.pieces.push(FmtPiece {
-        .kind = kind, .start = 0, .len = 0,
-        .width = 0, .has_width = 0, .prec = 0, .has_prec = 0, .zero = 0,
-    });
-    return f.pieces.len() as i32 - 1;
-}
-
-// Parses a format string into literal runs and placeholders. The literal
-// bytes are decoded in place, so `{{` becomes one `{`.
-export fn parse_format(s: &str) -> Format {
-    let mut f: Format = Format {
-        .pieces = vec::Vec<FmtPiece>::make(),
-        .lit = str::String::make(),
-    };
-    let b = s.as_bytes();
-    let mut i: usize = 0;
-    let mut lit: usize = 0;
-    while (i < s.len()) {
-        let ch = b[i];
-        if (ch == 123u8) {   // '{'
-            if (i + 1 < s.len() && b[i + 1] == 123u8) {
-                f.lit.push_byte(123u8);
-                lit += 1;
-                i += 2;
-                continue;
-            }
-            fmt_add_lit(&mut f, lit);
-            lit = 0;
-            let cur = fmt_add_field(&mut f, FMT_DISP);
-            i += 1;
-            if (i < s.len() && b[i] == 63u8) {   // '?'
-                let mut p = *f.pieces.get(cur as usize);
-                p.kind = FMT_DEBUG;
-                f.pieces.set(cur as usize, p);
-                i += 1;
-            } else {
-                if (i < s.len() && b[i] == 58u8) { i += 1; }   // ':'
-                if (i < s.len() && b[i] == 48u8) {   // '0'
-                    let mut p = *f.pieces.get(cur as usize);
-                    p.zero = 1;
-                    f.pieces.set(cur as usize, p);
-                    i += 1;
-                }
-                if (i < s.len() && b[i] >= 48u8 && b[i] <= 57u8) {
-                    let mut width: i32 = 0;
-                    while (i < s.len() && b[i] >= 48u8 && b[i] <= 57u8) {
-                        width = width * 10 + (b[i] - 48u8) as i32;
-                        i += 1;
-                    }
-                    let mut p = *f.pieces.get(cur as usize);
-                    p.has_width = 1;
-                    p.width = width;
-                    f.pieces.set(cur as usize, p);
-                }
-                if (i < s.len() && b[i] == 46u8) {   // '.'
-                    i += 1;
-                    let mut prec: i32 = 0;
-                    while (i < s.len() && b[i] >= 48u8 && b[i] <= 57u8) {
-                        prec = prec * 10 + (b[i] - 48u8) as i32;
-                        i += 1;
-                    }
-                    let mut p = *f.pieces.get(cur as usize);
-                    p.has_prec = 1;
-                    p.prec = prec;
-                    f.pieces.set(cur as usize, p);
-                }
-                if (i < s.len() && b[i] == 120u8) {   // 'x'
-                    let mut p = *f.pieces.get(cur as usize);
-                    p.kind = FMT_HEX;
-                    f.pieces.set(cur as usize, p);
-                    i += 1;
-                }
-            }
-            if (i >= s.len() || b[i] != 125u8) { break; }   // '}'
-            i += 1;
-            continue;
-        }
-        if (ch == 125u8) {   // '}'
-            if (i + 1 < s.len() && b[i + 1] == 125u8) {
-                f.lit.push_byte(125u8);
-                lit += 1;
-                i += 2;
-                continue;
-            }
-            break;
-        }
-        f.lit.push_byte(ch);
-        lit += 1;
-        i += 1;
-    }
-    fmt_add_lit(&mut f, lit);
-    return f;
 }

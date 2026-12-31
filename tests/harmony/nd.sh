@@ -108,27 +108,27 @@ error_fixture err-ndvec-slice
 error_fixture err-split-immut
 
 trap_case "fixed 2-D axis-1 bounds" \
-    'fn main() {\n    let a: [i32; 2, 3] = [[1, 2, 3], [4, 5, 6]];\n    println("{}\\n", a[0, 5]);\n}\n' \
+    'fn main() {\n    let a: [i32; 2, 3] = [[1, 2, 3], [4, 5, 6]];\n    #println("{}\\n", a[0, 5]);\n}\n' \
     "axis 1: index 5, length 3"
 
 trap_case "runtime heap axis-2 bounds" \
-    'fn img(h: usize, w: usize) -> Heap<[u8; _, _, _]> { return heap([0u8; h, w, 4]); }\nfn main() {\n    let i = img(3, 4);\n    println("{}\\n", i[0, 0, 5]);\n}\n' \
+    'fn img(h: usize, w: usize) -> Heap<[u8; _, _, _]> { return heap([0u8; h, w, 4]); }\nfn main() {\n    let i = img(3, 4);\n    #println("{}\\n", i[0, 0, 5]);\n}\n' \
     "axis 2: index 5, length 4"
 
 trap_case "view sub-range per-axis bounds" \
-    'fn main() {\n    let a: [i32; 3, 4] = [0; 3, 4];\n    let v: &[i32; _, _] = a[1..3, 0..4];\n    println("{}\\n", v[2, 0]);\n}\n' \
+    'fn main() {\n    let a: [i32; 3, 4] = [0; 3, 4];\n    let v: &[i32; _, _] = a[1..3, 0..4];\n    #println("{}\\n", v[2, 0]);\n}\n' \
     "axis 0: index 2, length 2"
 
 trap_case "runtime shape allocation overflow" \
-    'fn main() {\n    let h = heap([0u8; 1000000000000, 1000000000000]);\n    println("{}\\n", h[0, 0]);\n}\n' \
+    'fn main() {\n    let h = heap([0u8; 1000000000000, 1000000000000]);\n    #println("{}\\n", h[0, 0]);\n}\n' \
     "TRAP  T-OVERFLOW"
 
 trap_case "split_axis_mut bounds" \
-    'fn main() {\n    let mut m: [i32; 2, 4] = [[1, 2, 3, 4], [5, 6, 7, 8]];\n    let p = m.split_axis_mut(1, 9);\n    println("{}\\n", p[0].dim(1));\n}\n' \
+    'fn main() {\n    let mut m: [i32; 2, 4] = [[1, 2, 3, 4], [5, 6, 7, 8]];\n    let p = m.split_axis_mut(1, 9);\n    #println("{}\\n", p[0].dim(1));\n}\n' \
     "TRAP  T-INDEX"
 
 trap_case "negative runtime dimension" \
-    'fn main() {\n    let n: isize = -1;\n    let h = heap([0u8; n]);\n    println("{}\\n", h[0]);\n}\n' \
+    'fn main() {\n    let n: isize = -1;\n    let h = heap([0u8; n]);\n    #println("{}\\n", h[0]);\n}\n' \
     "TRAP  T-OVERFLOW"
 
 # The AST printer must keep the extra dimensions (the first stays in the

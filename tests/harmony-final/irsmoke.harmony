@@ -23,6 +23,6 @@ fn main() -> i32 {
     check::check_program(&mut c, program);
     if (c.diags.len() > 0) { return 1; }
     let ir = emit::emit_module(&mut c, program, 1);
-    print("{}", ir);
+    #print("{}", ir);
     return 0;
 }

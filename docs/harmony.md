@@ -387,7 +387,7 @@ let x = 5;                  // immutable, inferred i32
 let mut total: i32 = 0;     // mutable, explicit type
 let y: i32;                 // declared, not yet initialized
 if (x > 3) { y = 1; } else { y = 2; }
-println("{}", y);           // ok: initialized on every path
+#println("{}", y);           // ok: initialized on every path
 ```
 
 - Immutable by default. Assigning to a non-`mut` binding is `MUT-01`.
@@ -418,14 +418,14 @@ fn bump(mut n: i32) -> i32 {      // `mut` on a parameter: the local copy is mut
 }
 
 fn greet(name: &str) {            // no `->`: returns nothing
-    println("hello, {}", name);
+    #println("hello, {}", name);
 }
 ```
 
 - Parameter types and return types are always written out.
 - Parameters are passed **by value** (moved or copied). Borrow explicitly with `&` / `&mut`.
 - Every path must end in `return` (or a diverging call) when the function has a return type. The checker understands exhaustive `switch`.
-- No overloading, no default arguments, no variadics. (`print`, `println`, `eprintln`, `format` are recognized by the compiler only for their format strings, `FMT-01`; their bodies are library code, see §19.8.2 and §19.8.6.)
+- No overloading, no default arguments, no variadics. Output is written with the tiny library macros `#print`, `#println`, `#eprint`, `#eprintln`, `#format`, `#write`, and `#writeln` (§15.1, §20.5); they share one compile-time formatting primitive, `#__format_into`, so the compiler has no variadic or format-string special case. A leftover bare call like `println("x")` is not a user function lookup failure only: it gets a `NAME-02` hint pointing at the macro spelling.
 - Recursion is fine; runaway recursion traps (`T-STACK`), it does not corrupt memory.
 - Entry point: `fn main()` or `fn main() -> i32` (the return value is the process exit code).
 
@@ -483,7 +483,7 @@ methods Counter {
 fn main() {
     let mut c = Counter::make();
     c.bump();
-    println("{}", c.get());
+    #println("{}", c.get());
     let final_count = c.finish();            // c is moved; can't be used after this
 }
 ```
@@ -516,7 +516,7 @@ import "geometry.harmony";
 
 fn main() {
     let v = geometry::Vec2 { .x = 3.0, .y = 4.0 };
-    println("{}", geometry::length(&v));
+    #println("{}", geometry::length(&v));
 }
 ```
 
@@ -721,7 +721,7 @@ Valid assignment targets are variables, fields, index expressions, and dereferen
 
 ```c
 v.push(1);
-println("hi");
+#println("hi");
 ```
 
 Ignoring a returned `Maybe` or `Outcome` is a warning (`UNUSED-02`): the compiler assumes you didn't mean to drop an error on the floor. Write `let _ = f();` to discard on purpose.
@@ -730,11 +730,11 @@ Ignoring a returned `Maybe` or `Outcome` is a warning (`UNUSED-02`): the compile
 
 ```c
 if (a > b) {
-    println("a");
+    #println("a");
 } else if (a == b) {
-    println("tie");
+    #println("tie");
 } else {
-    println("b");
+    #println("b");
 }
 ```
 
@@ -767,9 +767,9 @@ for (i : 0..10)  { ... }      // 0 through 9
 for (i : 0..=10) { ... }      // 0 through 10
 
 // 3. Collection or iterator:
-for (n : &v)       { println("{}", n); }   // n: &T      (v still usable after)
+for (n : &v)       { #println("{}", n); }   // n: &T      (v still usable after)
 for (n : &mut v)   { *n += 1; }            // n: &mut T  (v exclusively borrowed in the loop)
-for (n : v)        { println("{}", n); }   // n: T       (v is consumed; gone afterwards)
+for (n : v)        { #println("{}", n); }   // n: T       (v is consumed; gone afterwards)
 ```
 
 **Teaching moment:** the three collection forms are the whole ownership story in miniature: look, edit, or consume.
@@ -806,10 +806,10 @@ fn area(s: Shape) -> f64 {
 
 ```c
 switch (code) {
-    case 200:        { println("ok"); }
-    case 301 | 302:  { println("redirect"); }     // or-pattern
-    case 400..=499:  { println("client error"); } // range pattern
-    default:         { println("something else"); }
+    case 200:        { #println("ok"); }
+    case 301 | 302:  { #println("redirect"); }     // or-pattern
+    case 400..=499:  { #println("client error"); } // range pattern
+    default:         { #println("something else"); }
 }
 ```
 
@@ -872,8 +872,8 @@ For a non-`copy` type, each of these **moves** the value and leaves the source u
 - `v.push(a)`
 
 ```c
-fn consume(s: String)     { println("eating {}", s); }   // owns it; freed at `}`
-fn peek(s: &String)       { println("looking at {}", s); }
+fn consume(s: String)     { #println("eating {}", s); }   // owns it; freed at `}`
+fn peek(s: &String)       { #println("looking at {}", s); }
 fn shout(s: &mut String)  { s.push_str("!!!"); }
 
 fn main() {
@@ -894,7 +894,7 @@ copy struct Point { x: i32; y: i32; }
 
 let a = Point { .x = 1, .y = 2 };
 let b = a;                          // copy
-println("{} {}", a.x, b.x);         // both fine
+#println("{} {}", a.x, b.x);         // both fine
 ```
 
 ### 9.4 `.clone()`: the explicit deep copy
@@ -919,7 +919,7 @@ let s = "x".own();
 if (cond) {
     consume(s);
 }
-// println("{}", s);   // ERROR MOVE-01: `s` may have been moved
+// #println("{}", s);   // ERROR MOVE-01: `s` may have been moved
                        // at the closing brace: freed iff cond was false
 ```
 
@@ -1000,7 +1000,7 @@ A borrow lives from its creation to its **last use**, not to the end of its scop
 ```c
 let mut s = "hi".own();
 let r = &s;
-println("{}", r);      // last use of r: the borrow ends here
+#println("{}", r);      // last use of r: the borrow ends here
 s.push_str("!");       // ok: nothing is borrowing s anymore
 ```
 
@@ -1024,7 +1024,7 @@ let mut v = Vec::make();
 v.push(1);
 let first = &v[0];
 v.push(2);                // ERROR LOAN-01: v is borrowed by `first`, and push might reallocate
-println("{}", first);     // `first` is still alive here, hence the error
+#println("{}", first);     // `first` is still alive here, hence the error
 ```
 
 ### 10.5 Reborrowing
@@ -1039,7 +1039,7 @@ fn main() {
     let r = &mut n;
     double(r);
     double(r);            // fine: each call reborrows
-    println("{}", n);     // ok: r is dead by now; prints 12
+    #println("{}", n);     // ok: r is dead by now; prints 12
 }
 ```
 
@@ -1273,7 +1273,7 @@ struct Logger { name: String; }
 
 methods Logger {
     fn cleanup(&mut self) {
-        println("closing logger {}", self.name);
+        #println("closing logger {}", self.name);
     }
 }
 
@@ -1514,10 +1514,11 @@ The prelude (always in scope) plus a few importable modules. Signatures use the 
 
 ### 15.1 Prelude functions
 
-| Function | Meaning |
+| Macro | Meaning |
 |---|---|
-| `print(fmt, ...)`, `println(fmt, ...)`, `eprintln(fmt, ...)` | Output (stdout / stderr). |
-| `format(fmt, ...) -> String` | Build a `String`. |
+| `#write(sink, fmt, args...)`, `#writeln(sink, fmt, args...)` | Write a formatted line to a mutable sink; `#writeln` appends a newline. Core, available freestanding. |
+| `#print(fmt, args...)`, `#println(fmt, args...)`, `#eprint(fmt, args...)`, `#eprintln(fmt, args...)` | Write to stdout / stderr. Available in hosted builds. |
+| `#format(fmt, args...) -> String` | Build an owned `String`. Available in hosted builds. |
 | `trap(msg: &str) -> never` | Stop now (`T-USER`). |
 | `assert(cond: bool)`, `assert(cond: bool, msg: &str)` | Trap if false. |
 | `unreachable() -> never` | Trap if reached. |
@@ -1527,7 +1528,23 @@ The prelude (always in scope) plus a few importable modules. Signatures use the 
 | `swap<T>(a: &mut T, b: &mut T)` | Exchange two values. |
 | `replace<T>(dst: &mut T, new: T) -> T` | Put a new value in, get the old one out. |
 
-**Format strings** are checked at compile time (`FMT-01` on a mismatch in argument count or type): `{}` displays, `{?}` prints a structural debug form, `{:5}` width, `{:.2}` precision, `{:x}` hex, `{{` and `}}` for literal braces.
+Hosted builds expose all seven output macros implicitly; `--freestanding`
+exposes only `#write` and `#writeln`, whose formatter path does not allocate or
+touch the OS. Each macro is ordinary library code backed by one compile-time
+intrinsic, `#__format_into`; no runtime format parser or variadic call exists.
+Operands are evaluated once, left to right, before the sink is evaluated once;
+copyable values are copied, owning places are borrowed, and owning temporaries
+live through formatting. The literal format is validated during expansion, so
+a nonliteral format, bad specifier, or arity/type mismatch is a compile-time
+`FMT-01`.
+
+**Format strings** support `{}` display, `{?}` structural debug, `{:N}`
+minimum width, `{:.P}` precision, `{:x}`/`{:X}` hex, zero-fill `{:0N}` and
+`{{`/`}}` for literal braces. Width and precision count Unicode scalar values
+and precision cuts only on UTF-8 boundaries; zero-fill pads after a leading
+sign; floats use fixed-decimal semantics (`{}` trims trailing zeros and keeps
+`.0` for integral values, `{:.P}` prints exactly `P` digits). `{:x}`/`{:X}`
+on floats is `FMT-01`.
 
 ### 15.2 `String` and `str`
 
@@ -1757,7 +1774,7 @@ STOP  LOAN-01  main.src:5:5
 
    ①  4  let first = &v[0];         loan opens: `first` looks into `v`
    ②  5  v.push(2);                 exclusive access needed  ◂ here
-   ③  6  println("{}", first);      loan still needed here, so it can't end sooner
+   ③  6  #println("{}", first);      loan still needed here, so it can't end sooner
 
    try:  finish with `first` first      move line ③ above line ②
    or:   copy the value out             let first = v[0];            (i32 is copy)
@@ -1809,7 +1826,7 @@ STOP  LIFE-02  main.src:4:9
    ①  3      let x = 5;              born: `x` lives inside this block
    ②  4      r = &x;                 stored in `r`, which outlives the block  ◂ here
    ③  5  }                           `x` freed here; the reference now dangles
-   ④  6  println("{}", r);           `r` used after `x` is gone
+   ④  6  #println("{}", r);           `r` used after `x` is gone
 
    try:  declare `x` next to `r`   (move line ① above the block)
    or:   copy the number           let r: i32; ... r = x;
@@ -1841,7 +1858,7 @@ STOP  INIT-01  main.src:3:15
 
    ①  1  let y: i32;                  declared, no value yet
    ②  2  if (x > 3) { y = 1; }        given a value only when x > 3
-   ③  3  println("{}", y);            read here, but the other path never set it  ◂ here
+   ③  3  #println("{}", y);            read here, but the other path never set it  ◂ here
 
    try:  give it a value up front   let mut y: i32 = 0;
    or:   cover every path           add   else { y = 2; }
@@ -2093,7 +2110,7 @@ WHY    Every value has exactly one owner. A move transfers that job. The old nam
 
 BAD    let s = "hi".own();
        consume(s);
-       println("{}", s);        // s was given away on the line above
+       #println("{}", s);        // s was given away on the line above
 
 GOOD   consume(s.clone());      // give a copy
        consume(&s);             // lend it (if consume takes &String)
@@ -2121,7 +2138,7 @@ SEE    Language guide § Ownership and moves
 | `SYN-04` | stop | missing `;` | `let n = 5` | add `;` |
 | `SYN-05` | stop | unexpected token / unbalanced delimiter | stray `)` | fix the delimiter |
 | `NAME-01` | stop | unknown name | typo | suggest the closest name |
-| `NAME-02` | hint | foreign word translation | `unsafe`, `match`, `null`, ... | use this language's word (§16.11) |
+| `NAME-02` | hint | foreign word / legacy macro spelling | `unsafe`, `match`, `null`, `println(...)`, ... | use this language's word or `#macro` (§16.11) |
 | `NAME-03` | stop | name declared twice in one scope | two `let x` | rename or drop one |
 | `NAME-04` | stop | unknown module, export, or import cycle | `import "nope.src";` | fix the path |
 | `SHADOW-01` | warn | name shadows an outer one | nested `let x` | rename |
@@ -2133,7 +2150,7 @@ SEE    Language guide § Ownership and moves
 | `TYPE-06` | stop | bound not satisfied | `<` on a `T` without `ord` | add the bound |
 | `ABLT-01` | stop | ability not satisfied | a `T: Drawable` argument whose type lacks `area` | add the required methods to the type |
 | `ABLT-02` | stop | unknown or duplicate ability | `<T: Nope>` or two `abilities Nope` blocks | declare the ability once, or fix the name |
-| `FMT-01` | stop | format string mismatch | `println("{} {}", x)` | match arguments to `{}` |
+| `FMT-01` | stop | format string or spec mismatch | `#println("{} {}", x)` | match arguments and specs to `{}` |
 | `FFI-01` | stop | unknown ABI | `extern "Win64" fn ...` | use the C ABI: `extern "C" fn ...` |
 | `CONST-01` | stop | not a compile-time constant | `const A: i32 = compute();` | use a literal, another constant, or a `let` |
 | `FLOW-01` | stop | `else` clause falls through | `let x = f() else (e) { };` | end every path with `return`/`break`/`continue`/`trap(...)`/`exit(...)` |
@@ -2194,6 +2211,7 @@ When the compiler sees a word from C, C++, Rust, Java, or Go that means somethin
 | `#define N 8` | `const N: usize = 8;` (or `macro` for code, §20.5) |
 | `macro_rules! name { ... }` | `macro name(...) { ... }` (§20.5; declarations and calls parse today, expansion is pending) |
 | `panic!("msg")`, `abort()` | `trap("msg")` |
+| `println(...)`, `print(...)`, `eprintln(...)`, `format(...)` | `#println(...)`, `#print(...)`, `#eprintln(...)`, `#format(...)` (library macros backed by `#__format_into`) |
 | `.unwrap()` | `.or_trap("msg")` |
 | `String::from("x")`, `.to_string()` | `"x".own()` |
 | `Type::new()` | `Type::make()` |
@@ -2213,17 +2231,17 @@ When the compiler sees a word from C, C++, Rust, Java, or Go that means somethin
 
 ```c
 fn main() {
-    println("hello, world");
+    #println("hello, world");
 
     for (i : 1..=15) {
         if (i % 15 == 0) {
-            println("FizzBuzz");
+            #println("FizzBuzz");
         } else if (i % 3 == 0) {
-            println("Fizz");
+            #println("Fizz");
         } else if (i % 5 == 0) {
-            println("Buzz");
+            #println("Buzz");
         } else {
-            println("{}", i);
+            #println("{}", i);
         }
     }
 }
@@ -2248,7 +2266,7 @@ fn main() {
     for (s : shapes) {
         total += area(s);
     }
-    println("total area: {:.2}", total);
+    #println("total area: {:.2}", total);
 }
 ```
 
@@ -2286,8 +2304,8 @@ fn main() {
     s.push(1);
     s.push(2);
     switch (s.pop()) {
-        case Has(x): { println("popped {}", x); }
-        case Empty:  { println("nothing there"); }
+        case Has(x): { #println("popped {}", x); }
+        case Empty:  { #println("nothing there"); }
     }
 }
 ```
@@ -2344,9 +2362,9 @@ fn main() {
     for (i : 1..=3) {
         list = push_front(list, i);
     }
-    println("sum = {}", sum(&list));
+    #println("sum = {}", sum(&list));
     list = reverse(list);
-    println("sum after reverse = {}", sum(&list));
+    #println("sum after reverse = {}", sum(&list));
 }                                         // `list` is freed here, node by node
 ```
 
@@ -2389,7 +2407,7 @@ fn main() {
     let text = "the quick brown fox";
     let mut count = 0;
     for (w : Words::make(text)) {         // works because Words has the right `next`
-        println("word {}: {}", count, w);
+        #println("word {}: {}", count, w);
         count += 1;
     }
 }
@@ -2498,7 +2516,7 @@ fn main() {
     unchecked("libc abs() is only undefined for i32::MIN and we pass -5") {
         n = abs(-5);
     }
-    println("{}", n);
+    #println("{}", n);
 }
 ```
 
@@ -2748,7 +2766,7 @@ stdin (`clang -x ir - …`), so no `.ll` file hits the disk by default;
 | drop with a drop flag | `br` on the flag; drop glue call in its own block |
 | `trap(...)` | `call lc_trap(...)`, declared `noreturn` |
 | `trap`/`assert`/`unreachable`/`exit` | `lc_trap_msg`/`lc_assert`/`lc_unreachable`/`lc_exit` calls; the stopping three end the block with `unreachable` (a `never`-typed tail satisfies the missing-return check) |
-| `print`/`println`/`eprintln` | the compiler parses the format (`FMT-01`) and emits a run of `lc_put_*` calls (literal text, `lc_put_i64`/`lc_put_f64`/… with width/precision); `eprintln` selects fd 2 |
+| `#print`/`#println`/`#eprint`/`#eprintln`/`#format`/`#write`/`#writeln` | ordinary library macro expansion to sink method calls plus allocation-free formatter helpers; no compiler-emitted formatting hooks |
 | `unchecked` operation | emitted as the plain IR operation; no extra checks |
 | `extern "C" fn` | a plain C-ABI declaration |
 
@@ -2943,7 +2961,7 @@ any — the compiler must keep.
 | `drop`, `leak` | `fn drop<T>(x: T) {}`, and a `leak` that stores the value somewhere the compiler never frees |
 | `swap`, `replace` | Raw read and write inside one tiny `unchecked` block |
 | `assert`, `unreachable`, `exit` | `assert` and `unreachable` call `trap`; `exit` wraps libc's `exit` |
-| `print`, `println`, `eprintln`, `format` | Runtime halves are library code (see §19.8.6) |
+| `#print`, `#println`, `#eprint`, `#eprintln`, `#format`, `#write`, `#writeln` | Library macros over the compile-time `#__format_into` intrinsic (see §15.1, §19.8.6) |
 | `sqrt`, `sin`, `pow`, etc. | `extern "C" fn` bindings to libm, with safe wrappers |
 | `min`, `max`, `abs` | Ordinary generic functions |
 
@@ -3001,9 +3019,12 @@ lower `v[i, j, ...]` (compile-time or runtime rank), `view()`/`view_mut()`,
 | stdin, stdout, stderr, `read_line` | Library over libc |
 | Files, paths, environment variables, arguments | Library |
 
-Only format-string **parsing and checking** stays in the compiler, because
-there are no variadics or macros (`FMT-01`). If a later version adds restricted
-compile-time functions, even that moves out.
+Format strings are literal-only and parsed during macro expansion, so
+validation (`FMT-01`) is still compile-time: literal spans, specs, and arity
+become ordinary AST before type checking, and lowering stays type-aware so
+captures evaluate once in order and borrow exactly as written. No runtime
+parser, variadic function, or compiler `lc_put_*` formatting hook exists; the
+formatter helpers and sinks are ordinary library code.
 
 #### 19.8.7 Tooling and data (not the compiler core)
 
@@ -3139,7 +3160,7 @@ This is deliberately **not a preprocessor** (§20.2): the input is a resolved AS
 // 1. Statement macro (invoked as a statement, ends with `;`)
 macro log_if(flag: expr, msg: code) {
     if (!flag) { return; }          // exits this expansion only
-    eprintln("{}", msg);
+    #eprintln("{}", msg);
 }
 
 // 2. Expression macro (invoked inside any expression)
@@ -3189,15 +3210,15 @@ These five words are **contextual**, only meaningful after the `:` in a macro pa
 **Why `expr` vs. `code` matters.** This single distinction eliminates C's two biggest macro traps while keeping things simple:
 
 * In `macro square(x: expr) = x * x;`, calling `#square(next_int())` evaluates `next_int()` **once** into a hidden temporary `__arg0`, then computes `__arg0 * __arg0` (still overflow-checked by Harmony!).
-* In `macro log_if(flag: expr, msg: code)`, `flag` is evaluated once up front, while `msg` is only evaluated if execution reaches `eprintln("{}", msg);`. A `code` or `block` parameter used **twice** evaluates its argument **twice** — write a local `let` inside the macro if you need once-only behavior.
+* In `macro log_if(flag: expr, msg: code)`, `flag` is evaluated once up front, while `msg` is only evaluated if execution reaches `#eprintln("{}", msg);`. A `code` or `block` parameter used **twice** evaluates its argument **twice** — write a local `let` inside the macro if you need once-only behavior.
 
 **Variadic packs (`...`).** Any parameter kind may end in `...` to accept **0 or more** comma-separated arguments (e.g. `items: expr...`, `conds: code...`). A parameter pack must be the **last** parameter, and can be used in two ways inside the macro:
 
 1. **Compile-time unrolling:** `for (x : pack) { ... }` unrolls the loop body once per argument, in order. This is a *compile-time* `for`, not the runtime loop of §8.5; `break`/`continue` in it are `MACRO-04` because there is no runtime loop to exit.
-2. **Call forwarding (`pack...`):** passing `pack...` to a function, `println`/`format`, or another macro splices the arguments in order:
+2. **Call forwarding (`pack...`):** passing `pack...` to a function or another macro splices the arguments in order:
    ```c
    macro debug(fmt: expr, args: expr...) {
-       eprintln(fmt, args...);
+       #eprintln(fmt, args...);
    }
    ```
    Spread arguments are still checked by `FMT-01` after expansion; a pack spread outside a call is `MACRO-04`.
@@ -3243,7 +3264,7 @@ macro all_true(conds: code...) -> expr {
 
 // step2() is never called if step1() returns false
 if (#all_true(ready, step1(), step2())) {
-    println("go");
+    #println("go");
 }
 ```
 
@@ -3254,7 +3275,7 @@ macro timed(label: expr, body: block) {
     let t0 = clock::now_ms();
     body;                           // runs caller's block in place
     let dt = clock::now_ms() - t0;
-    println("[{}] {} ms", label, dt);
+    #println("[{}] {} ms", label, dt);
 }
 
 #timed("parse", {
@@ -3358,7 +3379,7 @@ When a **type or borrow error** happens inside expanded code, the timeline diagn
 | `union` | `enum` with payloads | Tagged, so you can't read the wrong one. |
 | `void *` | generics `T` | Type-safe. |
 | `memcpy(&b, &a, n)` | `let b = a;` (copy types) / `a.clone()` | Moves for owning types. |
-| `printf("%d\n", x)` | `println("{}", x);` | Format string checked at compile time. |
+| `printf("%d\n", x)` | `#println("{}", x);` | Format string checked at compile time. |
 | `assert(c)` | `assert(c)` | A trap in every build mode. |
 | `exit(1)` | `exit(1)` | Same. |
 | `abort()` / UB | `trap("msg")` | Defined, with a message. |

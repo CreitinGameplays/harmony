@@ -21,8 +21,8 @@ export struct Options {
 fn put(line: &str, stderr: bool) {
     // Renderers return one line without its terminator, so the caller owns
     // the newline (and streams warnings to stderr without polluting IR).
-    if (stderr) { eprintln("{}", line); }
-    else { print("{}\n", line); }
+    if (stderr) { #eprintln("{}", line); }
+    else { #print("{}\n", line); }
 }
 
 fn render_one(d: &fmt::Diag, opts: &Options) {
@@ -90,7 +90,7 @@ export fn render_all(ds: &vec::Vec<fmt::Diag>, opts: &Options) {
         if (d.severity == fmt::Severity::Stop) {
             if (opts.all == 0 && stops >= 5) { hidden_stops += 1; i += 1; continue; }
             if (blank_after_warns && opts.format == FORMAT_PRETTY) {
-                print("\n");
+                #print("\n");
                 blank_after_warns = false;
             }
             render_one(d, opts);
@@ -99,7 +99,7 @@ export fn render_all(ds: &vec::Vec<fmt::Diag>, opts: &Options) {
         } else if (d.severity == fmt::Severity::Warn) {
             if (opts.all == 0 && warns >= 10) { i += 1; continue; }
             if (blank_after_stops && opts.format == FORMAT_PRETTY) {
-                eprintln("");
+                #eprintln("");
                 blank_after_stops = false;
             }
             render_one(d, opts);
@@ -113,7 +113,7 @@ export fn render_all(ds: &vec::Vec<fmt::Diag>, opts: &Options) {
 
     if (hidden_stops > 0 && opts.format != FORMAT_JSON) {
         let dots = fmt::more_glyph(opts.ascii != 0);
-        eprintln("{}{} more stops (use --all)", dots, hidden_stops);
+        #eprintln("{}{} more stops (use --all)", dots, hidden_stops);
     }
 }
 

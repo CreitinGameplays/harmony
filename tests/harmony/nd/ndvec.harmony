@@ -14,40 +14,40 @@ import "../../../library/std/nd.hr";
 fn main() -> i32 {
     let mut t = nd::NdVec::from_shape(&[2, 3, 4, 5, 6], 0i32);
     t[1, 0, 2, 4, 3] = 7;
-    println("t {} {} {}\n", t[1, 0, 2, 4, 3], t.rank(), t.len());
+    #println("t {} {} {}\n", t[1, 0, 2, 4, 3], t.rank(), t.len());
     t[&[1, 0, 2, 4, 3]] = 9;
-    println("idx {}\n", t[1, 0, 2, 4, 3]);
+    #println("idx {}\n", t[1, 0, 2, 4, 3]);
     let r = t.reshape(&[6, 4, 30]);
-    println("reshape {} {} {}\n", r, t.dim(0), t.dim(2));
+    #println("reshape {} {} {}\n", r, t.dim(0), t.dim(2));
 
     let mut g: nd::NdVec<f64> = nd::NdVec::filled([2, 3, 4, 5], 0.0);
     g[1, 2, 3, 4] = 42.0;
-    println("g {} {} {}\n", g[1, 2, 3, 4], g.rank(), g.len());
+    #println("g {} {} {}\n", g[1, 2, 3, 4], g.rank(), g.len());
     let sh: &[usize] = g.shape();
-    println("sh {}x{}x{}x{}\n", sh[0], sh[1], sh[2], sh[3]);
+    #println("sh {}x{}x{}x{}\n", sh[0], sh[1], sh[2], sh[3]);
     let v: &[f64; _, _, _, _] = g.view();
-    println("view {}\n", v[1, 2, 3, 4]);
+    #println("view {}\n", v[1, 2, 3, 4]);
     let f = g.as_flat();
     switch (f) {
-        case Has(s): { println("flat {}\n", s[0]); }
-        case Empty: { println("flat empty\n"); }
+        case Has(s): { #println("flat {}\n", s[0]); }
+        case Empty: { #println("flat empty\n"); }
     }
 
     let vm: &mut [f64; _, _, _, _] = g.view_mut();
     vm[0, 1, 2, 3] = 99.0;
-    println("vm {}\n", g[0, 1, 2, 3]);
+    #println("vm {}\n", g[0, 1, 2, 3]);
 
     let slab = heap([7i32; 3, 4]);
     let mut h: nd::NdVec<i32> = nd::NdVec::filled([2, 3, 4], 1);
     let ok = h.push_outer(&slab);
-    println("push {} {} {}\n", ok, h.dim(0), h.len());
+    #println("push {} {} {}\n", ok, h.dim(0), h.len());
     let c = h.clone();
-    println("clone {} {}\n", c.dim(0), c[2, 1, 2]);
+    #println("clone {} {}\n", c.dim(0), c[2, 1, 2]);
 
     let mut rows: usize = 0;
     let hv: &[i32; _, _, _] = h.view();
     for (row : hv.axis(0)) {
-        println("axis {} {}\n", row.dim(0), row.dim(1));
+        #println("axis {} {}\n", row.dim(0), row.dim(1));
         rows += 1;
     }
     return 0;

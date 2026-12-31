@@ -7,4 +7,4 @@ description = "harmony language support"
 
 [grammars.harmony]
 repository = "https://github.com/CreitinGameplays/tree-sitter-harmony"
-rev = "f034a0df2dc464d59d53a6b001d92aa936772660"
+rev = "d384166995ae778c84aa8b51997a5fb03a81e04c"

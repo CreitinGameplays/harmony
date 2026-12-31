@@ -1,0 +1,10 @@
+// WANT: NAME-02
+// Legacy bare output calls suggest their macro spelling instead of resolving
+// through a removed compiler special case.
+fn main() -> i32 {
+    print("x");
+    println("x");
+    eprintln("x");
+    let s = format("{}", 1);
+    return 0;
+}

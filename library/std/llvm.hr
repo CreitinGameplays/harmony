@@ -60,7 +60,7 @@ export fn link(objs: &vec::Vec<str::String>, output: &str, flags: i32) -> i32 {
         let mut n: usize = 0;
         while (n < err.len() && err[n] != 0u8) { n += 1; }
         unchecked("err[0..n] was written by the shim as text") {
-            eprintln("harmony: {}", str::from_parts(raw(&mut err[0]) as raw u8, n));
+            #eprintln("harmony: {}", str::from_parts(raw(&mut err[0]) as raw u8, n));
         }
     }
     return rc;

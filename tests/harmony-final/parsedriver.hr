@@ -24,7 +24,7 @@ fn run(src: &str) -> i32 {
     let root = item::parse_program(&mut p);
     if (root < 0) { return 1; }
     let s = print::dump(&ns, root);
-    println("{}", s.as_str());
+    #println("{}", s.as_str());
     return 0;
 }
 

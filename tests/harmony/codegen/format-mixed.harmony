@@ -10,8 +10,8 @@ fn main() -> i32 {
     let b: u8 = 2;
     let c: bool = true;
     let ch: char = 'A';
-    println("answered {} with {} and {}", a, c, ch);
-    println("d={:x}", 255);
-    println("f={}", 2.5);    println("mixed [{}][{}][{}][{}]", 1, 2, 3, 4);
+    #println("answered {} with {} and {}", a, c, ch);
+    #println("d={:x}", 255);
+    #println("f={}", 2.5);    #println("mixed [{}][{}][{}][{}]", 1, 2, 3, 4);
     return 0;
 }

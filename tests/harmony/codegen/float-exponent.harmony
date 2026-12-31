@@ -16,7 +16,7 @@ fn main() -> i32 {
     let d = 1.5E+3;
     let tail = 10.0e2;     // 1000
     // Print with six decimals so the exact sum is visible.
-    println("{:.6}", a + b);
+    #println("{:.6}", a + b);
     if (a != c) { return 1; }
     if (a != d) { return 2; }
     if (a != 1500.0) { return 3; }

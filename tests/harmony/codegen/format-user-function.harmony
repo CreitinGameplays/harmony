@@ -1,0 +1,10 @@
+// EXPECT: 42
+// A user function named like an old output builtin still resolves normally;
+// the NAME-02 migration hint applies only when no declaration matches.
+fn print(x: i32) -> i32 { return x + 1; }
+fn println(x: i32) -> i32 { return x + 2; }
+fn format(x: i32) -> i32 { return x + 3; }
+
+fn main() -> i32 {
+    return print(1) + println(2) + format(33);
+}

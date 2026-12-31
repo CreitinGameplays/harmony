@@ -208,7 +208,9 @@ fn warn_diag(c: &mut Checker, code: &str, title: &str, summary: &str, at: i32) -
     }
     // Library modules are maintained code with audited `unchecked` blocks.
     // Keep user builds quiet instead of surfacing their blast-radius notes.
-    if (str::starts_with(file, "library/")) { return -1; }
+    // Absolute invocations give library modules absolute paths too.
+    if (str::starts_with(file, "library/")
+        || str::find(file, "/library/") >= 0) { return -1; }
     let source = source_for(&*c, file);
     c.diags.push(fmt::make(code, fmt::Severity::Warn, title, summary,
                            file, line, col, source));
@@ -1914,119 +1916,20 @@ fn instance_name(c: &mut Checker, tmpl: i32, args: &vec::Vec<i32>) -> &str {
 
 // ---- expression checking --------------------------------------------------
 
-// Builtins recognized by name (no symbol needed).
-fn is_builtin_fn(s: &str) -> bool {
-    if (s == "print" || s == "println" || s == "eprintln") { return true; }
-    if (s == "trap" || s == "assert" || s == "unreachable" || s == "exit") { return true; }
-    if (s == "args") { return true; }
-    if (s == "alloc" || s == "dealloc") { return true; }
-    if (s == "reinterpret") { return true; }
-    if (s == "fnptr") { return true; }
-    if (s == "Raw::null") { return true; }
-    if (s == "str::from_parts") { return true; }
-    return false;
-}
-
-// Checks a format string: the first arg must be a string literal, and the
-// number of {} placeholders must match the remaining args (FMT-01).
-fn check_format(c: &mut Checker, at: i32, fname: &str, args: &vec::Vec<i32>) {
-    if (args.len() == 0) {
-        err_fmt(c, at, "format string missing",
-                "This function needs a format string as its first argument.");
-        return;
+// The old output functions are now library macros. A bare call to one of
+// their spellings is a migration hint, not a special call form: a user
+// function with the same name still wins in the normal lookup above.
+fn err_legacy_output(c: &mut Checker, at: i32, name: &str) -> bool {
+    if (name != "print" && name != "println" && name != "eprintln"
+        && name != "format") {
+        return false;
     }
-    let fmt = node::get(&c.nodes, *args.get(0));
-    if (fmt.kind != node::AST_STRING_LIT) {
-        err_fmt(c, *args.get(0), "format string must be a literal",
-                "The format must be a plain string literal.");
-        return;
-    }
-    // Count `{}` / `{?}` / `{:x}` placeholders; `{{` and `}}` are escapes.
-    let b = fmt.sval.as_bytes();
-    let mut n: usize = 0;
-    let mut i: usize = 0;
-    let mut bad = false;
-    while (i < b.len()) {
-        if (b[i] == 123u8) {   // {
-            if (i + 1 < b.len() && b[i + 1] == 123u8) { i += 2; continue; }
-            let mut j = i + 1;
-            while (j < b.len() && b[j] != 125u8) { j += 1; }
-            if (j >= b.len()) { bad = true; break; }
-            n += 1;
-            i = j + 1;
-            continue;
-        }
-        if (b[i] == 125u8) {   // }
-            if (i + 1 < b.len() && b[i + 1] == 125u8) { i += 2; continue; }
-            bad = true; break;
-        }
-        i += 1;
-    }
-    if (bad) {
-        err_fmt(c, *args.get(0), "malformed format string",
-                "A `{` must close with `}`, and a lone `}` must be written `}}`.");
-        return;
-    }
-    if (args.len() - 1 != n) {
-        let mut s: str::String = str::String::make();
-        s.push(fname); s.push(" takes "); s.push_u64(n as u64);
-        s.push(" format argument(s), got "); s.push_u64((args.len() - 1) as u64);
-        err_fmt(c, at, "wrong number of format arguments", s.as_str());
-        return;
-    }
-    // Check each argument's type against its placeholder kind (`{:x}` needs an
-    // integer; `{}` accepts the displayable scalars).
-    let kinds: vec::Vec<i32> = format_kinds(&fmt.sval);
-    i = 0;
-    while (i < n && i + 1 < args.len()) {
-        let arg = *args.get(i + 1);
-        let mut a_t = check_expr(c, arg);
-        if (a_t == types::TY_UINT_LIT) { stamp_lits(c, arg, types::TY_I32); a_t = types::TY_I32; }
-        else if (a_t == types::TY_FLOAT_LIT) { stamp_lits(c, arg, types::TY_F64); a_t = types::TY_F64; }
-        let mut kind: i32 = 0;
-        if (i < kinds.len()) { kind = *kinds.get(i); }
-        if (a_t != types::TY_INVALID) {
-            if (kind == 1 && !types::is_integer(a_t)) {
-                err_fmt(c, arg, "`{:x}` needs an integer",
-                        "Hexadecimal formatting is defined for integer types only.");
-            } else if (kind == 0 && !fmt_displayable(&*c, a_t)) {
-                err_fmt(c, arg, "this type cannot be displayed",
-                        "`{}` accepts integers, floats, bool, char, and &str.");
-            }
-        }
-        i += 1;
-    }
-}
-
-// The placeholder kinds of a format string: 0 = display `{}`, 1 = hex `{:x}`.
-fn format_kinds(s: &str) -> vec::Vec<i32> {
-    let mut out: vec::Vec<i32> = vec::Vec<i32>::make();
-    let b = s.as_bytes();
-    let mut i: usize = 0;
-    while (i < b.len()) {
-        if (b[i] == 123u8) {
-            if (i + 1 < b.len() && b[i + 1] == 123u8) { i += 2; continue; }
-            let mut j = i + 1;
-            let mut hex = false;
-            while (j < b.len() && b[j] != 125u8) {
-                if (b[j] == 120u8) { hex = true; }   // 'x'
-                j += 1;
-            }
-            if (hex) { out.push(1); } else { out.push(0); }
-            i = j + 1;
-            continue;
-        }
-        if (b[i] == 125u8 && i + 1 < b.len() && b[i + 1] == 125u8) { i += 2; continue; }
-        i += 1;
-    }
-    return out;
-}
-
-fn fmt_displayable(c: &Checker, ty: i32) -> bool {
-    if (ty == types::TY_UNIT || types::is_untyped_lit(ty)) { return true; }
-    if (types::is_integer(ty) || types::is_float(ty) || types::is_bool(ty) || types::is_char(ty)) { return true; }
-    if (types::type_kind(&c.types, ty) == types::CTY_STRREF) { return true; }
-    return false;
+    let mut s: str::String = str::String::make();
+    s.push("Write `#");
+    s.push(name);
+    s.push("(...)`; the output functions are library macros now.");
+    add_diag(c, "NAME-02", "output function is a macro", s.as_str(), at);
+    return true;
 }
 
 // Auto-deref references and heap boxes to expose their members.
@@ -3428,13 +3331,6 @@ fn generic_call(c: &mut Checker, at: i32, n: &node::Node) -> i32 {
 
 // `name(args)` — a plain call (builtins first, then user functions).
 fn ordinary_call(c: &mut Checker, at: i32, name: &str, args: &vec::Vec<i32>) -> i32 {
-    if (name == "print" || name == "println" || name == "eprintln") {
-        if (name == "print") { node::set_ival(&mut c.nodes, at, 1); }
-        else if (name == "println") { node::set_ival(&mut c.nodes, at, 2); }
-        else { node::set_ival(&mut c.nodes, at, 3); }
-        check_format(c, at, name, args);
-        return types::TY_UNIT;
-    }
     if (name == "trap") {
         node::set_ival(&mut c.nodes, at, 4);
         if (args.len() != 1) {
@@ -3627,7 +3523,9 @@ fn ordinary_call(c: &mut Checker, at: i32, name: &str, args: &vec::Vec<i32>) -> 
     }
     let sym = lookup(&*c, name);
     if (sym < 0 || sym_kind(&*c, sym) != SK_FN) {
-        err_unknown(c, at, name, false);
+        if (!err_legacy_output(c, at, name)) {
+            err_unknown(c, at, name, false);
+        }
         return types::TY_INVALID;
     }
     let decl = sym_decl(&*c, sym);

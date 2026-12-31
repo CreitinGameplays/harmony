@@ -115,12 +115,23 @@ fn source_has_macro_call(src: &str, name: &str) -> bool {
     return false;
 }
 
+fn path_is_absolute(path: &str) -> bool {
+    return path.len() > 0 && path.as_bytes()[0] == 47u8;
+}
+
 fn add_prelude_path(d: &mut Discovery, visited: &mut vec::Vec<str::String>,
                     missing: &mut str::String, path: &str) -> i32 {
     let mut p: str::String = str::String::make();
+    // Module identity is the normalized path string. An absolute root makes
+    // every imported module absolute, so the implicit prelude must use the
+    // same form or the same library file would be merged twice (NAME-03).
+    if (path_is_absolute(d.root)) {
+        p.push(sys::getcwd());
+        p.push("/");
+    }
     p.push(path);
     d.prelude.push(p);
-    if (discover_module(path, &mut d.mods, visited, missing) != 0) { return -1; }
+    if (discover_module(p.as_str(), &mut d.mods, visited, missing) != 0) { return -1; }
     return 0;
 }
 
@@ -207,13 +218,13 @@ fn print_clang_error(log_path: &str) {
         while (end < log.data.len() && bytes[end] != 10u8) { end += 1; }
         let line = &log.data[start..end];
         if (str::find(line, "error:") >= 0) {
-            eprintln("harmony: clang rejected the generated IR");
-            eprintln("{}", line);
+            #eprintln("harmony: clang rejected the generated IR");
+            #eprintln("{}", line);
             return;
         }
         start = end + 1;
     }
-    eprintln("harmony: clang rejected the generated IR");
+    #eprintln("harmony: clang rejected the generated IR");
 }
 
 fn temp_path(stem: &str, suffix: &str) -> &life(static) str {
@@ -557,7 +568,7 @@ export fn dump_tokens(path: &str, format: i32, all: i32,
                       ascii: i32, no_color: i32) -> i32 {
     let file = sys::read_file(path);
     if (file.ok != 0) {
-        eprintln("harmony: module not found: {}", path);
+        #eprintln("harmony: module not found: {}", path);
         return process::EXIT_USAGE;
     }
     let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
@@ -568,7 +579,7 @@ export fn dump_tokens(path: &str, format: i32, all: i32,
         return process::EXIT_STOP;
     }
     let text = dump::tokens(&lx);
-    print("{}", text.as_str());
+    #print("{}", text.as_str());
     return process::EXIT_OK;
 }
 
@@ -578,7 +589,7 @@ export fn dump_ast(path: &str, format: i32, all: i32,
                    ascii: i32, no_color: i32) -> i32 {
     let file = sys::read_file(path);
     if (file.ok != 0) {
-        eprintln("harmony: module not found: {}", path);
+        #eprintln("harmony: module not found: {}", path);
         return process::EXIT_USAGE;
     }
     let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
@@ -592,7 +603,7 @@ export fn dump_ast(path: &str, format: i32, all: i32,
         return process::EXIT_STOP;
     }
     let text = print::dump(&ns, root);
-    print("{}", text.as_str());
+    #print("{}", text.as_str());
     return process::EXIT_OK;
 }
 
@@ -614,7 +625,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
              ascii: i32, no_color: i32, verbose: i32,
              freestanding: i32) -> i32 {
     if (input == "") {
-        eprintln("harmony: no input file");
+        #eprintln("harmony: no input file");
         return process::EXIT_USAGE;
     }
     let root = loader::normalize_path(input);
@@ -623,7 +634,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         // A missing *input file* remains a usage error (exit 2), matching the
         // legacy driver. A missing *import* is a structured NAME-04 stop.
         if (d.missing == root) {
-            eprintln("harmony: module not found: {}", d.missing);
+            #eprintln("harmony: module not found: {}", d.missing);
             return process::EXIT_USAGE;
         }
         let mut ds: vec::Vec<fmt::Diag> = vec::Vec<fmt::Diag>::make();
@@ -634,7 +645,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         return process::EXIT_STOP;
     }
     if (verbose != 0) {
-        eprintln("harmony: read {} bytes from {}", str::len(d.mods.get(0).src), root);
+        #eprintln("harmony: read {} bytes from {}", str::len(d.mods.get(0).src), root);
     }
     let need_core = uses_llvmc(&d.mods);
 
@@ -647,7 +658,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         return process::EXIT_STOP;
     }
     if (verbose != 0) {
-        eprintln("harmony: parsed {} items", node::get(&ns, loaded.program).kids.len());
+        #eprintln("harmony: parsed {} items", node::get(&ns, loaded.program).kids.len());
     }
 
     // Stage 3.5: expand scoped AST macros on the merged, module-qualified
@@ -726,7 +737,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         return process::EXIT_STOP;
     }
     if (verbose != 0) {
-        eprintln("harmony: checked {} stop(s)", diagnostics::stop_count(&c.diags));
+        #eprintln("harmony: checked {} stop(s)", diagnostics::stop_count(&c.diags));
     }
     if (cmd == 2) { return process::EXIT_OK; }   // check
 
@@ -737,7 +748,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
     if (cmd == 3) {   // emit-llvm: always the one byte-identical module
         let ir = emit::emit_module(&mut c, loaded.program, jobs);
         if (opt_given == 0) {
-            print("{}", ir);
+            #print("{}", ir);
             return process::EXIT_OK;
         }
         let log = temp_path(".clang.log", "");
@@ -797,7 +808,7 @@ export fn run(cmd: i32, input: &str, output: &str, opt: &str,
         }
     }
     if (rc != 0) { return process::EXIT_STOP; }
-    if (verbose != 0) { eprintln("harmony: wrote {}", binary); }
+    if (verbose != 0) { #eprintln("harmony: wrote {}", binary); }
     if (cmd == 0) { return process::EXIT_OK; }   // build
     let run_rc = run_binary(binary);
     if (output == "") { sys::unlink(binary); }

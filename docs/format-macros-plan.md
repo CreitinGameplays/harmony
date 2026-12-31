@@ -116,21 +116,23 @@ output must use deterministic field order.
   - [x] Lower `{?}` on `&str` through `core/fmt_debug.hr`: stream a quoted,
     escaped Unicode segment view to the sink. Reject malformed UTF-8 instead
     of emitting a partial escape.
-- [ ] Qualify a macro-capable seed (or provide an explicit transitional
-  bootstrap stage) **before** migrating the compiler’s own source. The frozen
-  seed must be able to parse and expand everything it compiles. Do not edit
-  the retired bootstrap compiler or silently change the pinned seed.
-- [ ] Migrate the compiler, library, tests, fuzz generators, and maintained
-  examples. Keep golden output byte-identical, dropping embedded final
-  newlines from migrated `#println`/`#eprintln` calls only where the old
-  fixture already intended a single newline.
-- [ ] Remove legacy output call recognition, `lc_put_*` formatter lowering,
-  and unused runtime formatting hooks. Keep raw I/O and trap reporting.
-  Update the language reference, keyword catalogue, and diagnostic help
-  together with this cutover; until then they describe the existing API.
-- [ ] Add tree-sitter-harmony corpus coverage for all seven public spellings.
-  The existing grammar already parses these invocations; the highlighting
-  queries now highlight the final component of a qualified macro name.
+- [x] Qualify a macro-capable seed **before** migrating the compiler’s own
+  source. The frozen seed must be able to parse and expand everything it
+  compiles. Do not edit the retired bootstrap compiler or silently change the
+  pinned seed. `stage0-v2` (assets `harmony-seed` and `SHA256SUMS`) is that
+  macro-capable seed, and `make verify-seed` checks the pin.
+- [x] Migrate the compiler, library, tests, fuzz generators, and maintained
+  examples. Golden outputs stayed byte-identical, with embedded final newlines
+  dropped where the old fixture already expected one.
+- [x] Remove legacy output call recognition, `lc_put_*` formatter lowering,
+  and unused runtime formatting hooks. Raw I/O and trap reporting remain.
+  The language reference, keyword catalogue, plan, and diagnostic help
+  (`FMT-01`, `NAME-02`) describe the macro surface; unresolved legacy bare
+  calls emit `NAME-02`, while matching user functions still win.
+- [x] Add tree-sitter-harmony corpus coverage for all seven public spellings
+  (`language-extension/zed/harmony/grammars/harmony/test/corpus/format_macros.txt`).
+  The grammar parses these invocations; the highlighting queries highlight
+  the final component of a qualified macro name.
 
 ## Verification
 

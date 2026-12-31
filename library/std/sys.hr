@@ -24,6 +24,7 @@ export const SYS_EXECVE: i64 = 59;
 export const SYS_WAITPID: i64 = 61;
 export const SYS_UNLINK: i64 = 87;
 export const SYS_GETPID: i64 = 39;
+export const SYS_GETCWD: i64 = 79;
 export const SYS_EXIT: i64 = 60;
 export const SYS_PIPE2: i64 = 293;
 export const SYS_SYSINFO: i64 = 99;
@@ -141,6 +142,25 @@ export fn waitpid(pid: i32, status: raw mut i32) -> i32 {
 
 export fn getpid() -> i32 {
     unchecked("getpid cannot fail") { return lc_syscall3(SYS_GETPID, 0, 0, 0) as i32; }
+}
+
+// The process working directory as an owned string. Paths that arrive
+// absolute (tests and tools often pass absolute source paths) are made
+// consistent with the repo-relative library paths the driver adds itself.
+export fn getcwd() -> &life(static) str {
+    let mut buf: [u8; 4096] = [0u8; 4096];
+    let mut rc: i64 = 0;
+    unchecked("buf is writable for 4096 bytes for getcwd(2)") {
+        rc = lc_syscall3(SYS_GETCWD, raw(&mut buf[0]) as usize as i64, 4096, 0);
+    }
+    let mut s: str::String = str::String::make();
+    if (rc <= 0) { return s.as_str(); }
+    let mut i: usize = 0;
+    while (i < 4095 && buf[i] != 0u8) {
+        s.push_byte(buf[i]);
+        i += 1;
+    }
+    return s.as_str();
 }
 
 // CPUs available to this process. `sysinfo.procs` reports every CPU on the

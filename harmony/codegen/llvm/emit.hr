@@ -18,43 +18,12 @@ import "llx.hr";
 
 // ---- string pool ----------------------------------------------------------
 
-fn is_format_call(e: &mut context::Emitter, h: i32) -> bool {
-    let n = node::get(&e.c.nodes, h);
-    if (n.kind != node::AST_CALL || n.a < 0) { return false; }
-    let callee = node::get(&e.c.nodes, n.a);
-    if (callee.kind != node::AST_PATH) { return false; }
-    return callee.sval == "print" || callee.sval == "println"
-        || callee.sval == "eprintln";
-}
-
-// Interns every string literal in source order. A format string's decoded
-// literal runs are interned first, followed by the raw format literal: this
-// is the same order harmony-base uses, and the global numbering depends on it.
+// Interns every string literal in source order. This drives the deterministic
+// `@.str.N` numbering; format strings are ordinary literals now that output
+// is lowered through library macros.
 fn collect_strings(e: &mut context::Emitter, h: i32) {
     if (h < 0) { return; }
     let n = node::get(&e.c.nodes, h);
-    if (is_format_call(e, h) && n.kids.len() > 0) {
-        let fmt = node::get(&e.c.nodes, *n.kids.get(0));
-        if (fmt.kind == node::AST_STRING_LIT) {
-            let mut f = context::parse_format(fmt.sval);
-            let mut k: usize = 0;
-            while (k < f.pieces.len()) {
-                let p = *f.pieces.get(k);
-                if (p.kind == context::FMT_LIT && p.len > 0) {
-                    let lit = &f.lit.as_str()[p.start..p.start + p.len];
-                    context::intern(e, lit);
-                }
-                k += 1;
-            }
-        }
-        collect_strings(e, *n.kids.get(0));
-        let mut i: usize = 1;
-        while (i < n.kids.len()) {
-            collect_strings(e, *n.kids.get(i));
-            i += 1;
-        }
-        return;
-    }
     if (n.kind == node::AST_STRING_LIT) { context::intern(e, n.sval); }
     collect_strings(e, n.a);
     collect_strings(e, n.b);
@@ -107,9 +76,7 @@ fn is_predeclared(name: &str) -> bool {
     return name == "lc_trap" || name == "lc_check_index" || name == "lc_check_nd"
         || name == "lc_check_slice" || name == "lc_check_boundary"
         || name == "lc_slice_eq" || name == "lc_alloc" || name == "lc_dealloc"
-        || name == "lc_set_fd" || name == "lc_flush" || name == "lc_put_str"
-        || name == "lc_put_i64" || name == "lc_put_u64" || name == "lc_put_hex"
-        || name == "lc_put_bool" || name == "lc_put_char" || name == "lc_put_f64"
+        || name == "lc_set_fd" || name == "lc_flush"
         || name == "lc_trap_msg" || name == "lc_assert"
         || name == "lc_unreachable" || name == "lc_exit" || name == "lc_args"
         || name == "lc_syscall4";
@@ -389,13 +356,6 @@ fn emit_prelude(c: &mut check::Checker, program: i32) -> &str {
     context::out(&mut e, "declare void @lc_dealloc(ptr, i64)\n");
     context::out(&mut e, "declare void @lc_set_fd(i64)\n");
     context::out(&mut e, "declare void @lc_flush()\n");
-    context::out(&mut e, "declare void @lc_put_str(ptr, i64)\n");
-    context::out(&mut e, "declare void @lc_put_i64(i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_put_u64(i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_put_hex(i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_put_bool(i64, i64, i64)\n");
-    context::out(&mut e, "declare void @lc_put_char(i64)\n");
-    context::out(&mut e, "declare void @lc_put_f64(double, i64, i64, i64)\n");
     context::out(&mut e, "declare void @lc_trap_msg(ptr, i64, i64, i64)\n");
     context::out(&mut e, "declare void @lc_assert(i64, ptr, i64, i64, i64)\n");
     context::out(&mut e, "declare void @lc_unreachable(i64, i64)\n");

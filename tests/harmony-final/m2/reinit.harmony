@@ -1,7 +1,7 @@
 // M2: a moved-from `mut` binding can own a fresh value again.
 struct L { id: i32; }
 methods L {
-    fn cleanup(&mut self) { println("drop {}", self.id); }
+    fn cleanup(&mut self) { #println("drop {}", self.id); }
 }
 fn take(x: L) -> i32 { return x.id; }
 

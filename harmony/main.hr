@@ -19,11 +19,11 @@ fn print_version() -> i32 {
                            || v.as_bytes()[v.len() - 1] == 13u8)) {
         v = &v[0..v.len() - 1];
     }
-    if (v == "") { print("harmony (unknown version)\n"); }
+    if (v == "") { #print("harmony (unknown version)\n"); }
     else {
-        print("harmony ");
-        print("{}", v);
-        print("\n");
+        #print("harmony ");
+        #print("{}", v);
+        #print("\n");
     }
     return 0;
 }
@@ -35,7 +35,7 @@ fn main() -> i32 {
     if (o.cmd == cli::CMD_VERSION) { return print_version(); }
     if (o.cmd == cli::CMD_EXPLAIN) {
         if (explain::run(o.code) == 0) { return process::EXIT_OK; }
-        eprintln("harmony: unknown diagnostic code: {}", o.code);
+        #eprintln("harmony: unknown diagnostic code: {}", o.code);
         return process::EXIT_USAGE;
     }
     if (o.dump_tokens != 0) {
@@ -51,11 +51,11 @@ fn main() -> i32 {
     if (o.cmd == cli::CMD_FMT) {
         let f = sys::read_file(o.input);
         if (f.ok != 0) {
-            eprintln("harmony: module not found: {}", o.input);
+            #eprintln("harmony: module not found: {}", o.input);
             return process::EXIT_USAGE;
         }
         let text = canonical::format(f.data, o.input);
-        print("{}", text.as_str());
+        #print("{}", text.as_str());
         return process::EXIT_OK;
     }
     return pipeline::run(o.cmd, o.input, o.output, o.opt_flag, o.opt_given,

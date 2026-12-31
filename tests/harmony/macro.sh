@@ -143,7 +143,7 @@ eof <eof>'
 
 # ---------------------------------------------------------------- declarations
 
-write 'macro log_if(flag: expr, msg: code) {\n    if (!flag) { return; }\n    eprintln("{}", msg);\n}\nmacro max(a: expr, b: expr) -> expr {\n    let mut best = a;\n    if (b > best) { best = b; }\n    return best;\n}\nmacro square(x: expr) = x * x;\nmacro vec(items: expr...) -> expr {\n    return 0;\n}\n'
+write 'macro log_if(flag: expr, msg: code) {\n    if (!flag) { return; }\n    #eprintln("{}", msg);\n}\nmacro max(a: expr, b: expr) -> expr {\n    let mut best = a;\n    if (b > best) { best = b; }\n    return best;\n}\nmacro square(x: expr) = x * x;\nmacro vec(items: expr...) -> expr {\n    return 0;\n}\n'
 parse_case "all four declaration forms"
 check_case "macro declarations pass the checker"
 
@@ -199,10 +199,10 @@ ast_case "macro declaration and call shapes" 'program
 
 # ---------------------------------------------------------------- expansion
 
-write 'macro square(x: expr) = x * x;\nfn main() { println("{}", #square(3)); }\n'
+write 'macro square(x: expr) = x * x;\nfn main() { #println("{}", #square(3)); }\n'
 run_case "shorthand expression macro expands inline" "9"
 
-write 'macro log(msg: expr) { println("{}", msg); }\nfn main() -> i32 {\n    #log(1);\n    return 0;\n}\n'
+write 'macro log(msg: expr) { #println("{}", msg); }\nfn main() -> i32 {\n    #log(1);\n    return 0;\n}\n'
 check_case "valid statement call expands"
 
 write 'macro max(a: expr, b: expr) -> expr { return a; }\nfn main() -> i32 {\n    #max(1, 2);\n    return 0;\n}\n'
@@ -211,74 +211,74 @@ check_case "valid expression macro used as a statement"
 write 'macro all(xs: expr...) -> expr { return 0; }\nfn main() -> i32 {\n    #all();\n    return 0;\n}\n'
 check_case "empty pack call expands"
 
-write 'macro inner(a: expr, b: expr) { println("{} {}", a, b); }\nmacro all(xs: expr...) { #inner(xs...); }\nfn main() { #all(1, 2); }\n'
+write 'macro inner(a: expr, b: expr) { #println("{} {}", a, b); }\nmacro all(xs: expr...) { #inner(xs...); }\nfn main() { #all(1, 2); }\n'
 run_case "pack spread forwards to another macro" "1 2"
 
-write 'macro max(a: expr, b: expr) -> expr {\n    let mut best = a;\n    if (b > best) { best = b; }\n    return best;\n}\nfn main() {\n    let best = 99;\n    println("{} {}", #max(3, 7), best);\n}\n'
+write 'macro max(a: expr, b: expr) -> expr {\n    let mut best = a;\n    if (b > best) { best = b; }\n    return best;\n}\nfn main() {\n    let best = 99;\n    #println("{} {}", #max(3, 7), best);\n}\n'
 run_case "macro locals are hygienic and cannot capture the caller" "7 99"
 
-write 'macro shadow(x: expr) -> expr {\n    let x = 2;\n    return x;\n}\nfn main() { println("{}", #shadow(5)); }\n'
+write 'macro shadow(x: expr) -> expr {\n    let x = 2;\n    return x;\n}\nfn main() { #println("{}", #shadow(5)); }\n'
 run_case "a macro local may shadow its own parameter" "2"
 
-write 'fn bump(mut n: i32) -> i32 { println("bump"); n += 1; return n; }\nmacro square(x: expr) = x * x;\nfn main() {\n    let mut n = 2;\n    println("{}", #square(bump(n)));\n}\n'
+write 'fn bump(mut n: i32) -> i32 { #println("bump"); n += 1; return n; }\nmacro square(x: expr) = x * x;\nfn main() {\n    let mut n = 2;\n    #println("{}", #square(bump(n)));\n}\n'
 run_case "an expr argument evaluates once, not once per use" $'bump\n9'
 
-write 'macro log_if(flag: expr, msg: code) {\n    if (!flag) { return; }\n    println("{}", msg);\n}\nfn main() {\n    #log_if(true, 42);\n    #log_if(false, 99);\n}\n'
+write 'macro log_if(flag: expr, msg: code) {\n    if (!flag) { return; }\n    #println("{}", msg);\n}\nfn main() {\n    #log_if(true, 42);\n    #log_if(false, 99);\n}\n'
 run_case "statement macro return exits only the expansion" "42"
 
-write 'macro all_true(conds: code...) -> expr {\n    for (c : conds) {\n        if (!c) { return false; }\n    }\n    return true;\n}\nfn step1() -> bool { println("one"); return false; }\nfn step2() -> bool { println("two"); return true; }\nfn main() {\n    if (#all_true(true, step1(), step2())) { println("go"); } else { println("stop"); }\n}\n'
+write 'macro all_true(conds: code...) -> expr {\n    for (c : conds) {\n        if (!c) { return false; }\n    }\n    return true;\n}\nfn step1() -> bool { #println("one"); return false; }\nfn step2() -> bool { #println("two"); return true; }\nfn main() {\n    if (#all_true(true, step1(), step2())) { #println("go"); } else { #println("stop"); }\n}\n'
 run_case "lazy code pack unrolls and short-circuits" $'one\nstop'
 
-write 'macro twice(body: block) {\n    body;\n    body;\n}\nfn main() {\n    let mut n = 0;\n    #twice({ n += 1; });\n    println("{}", n);\n}\n'
+write 'macro twice(body: block) {\n    body;\n    body;\n}\nfn main() {\n    let mut n = 0;\n    #twice({ n += 1; });\n    #println("{}", n);\n}\n'
 run_case "a block argument runs at each use" "2"
 
-write 'macro once(body: block) {\n    body;\n    println("after");\n}\nfn f() -> i32 {\n    #once({ return 7; });\n    return 3;\n}\nfn main() { println("{}", f()); }\n'
+write 'macro once(body: block) {\n    body;\n    #println("after");\n}\nfn f() -> i32 {\n    #once({ return 7; });\n    return 3;\n}\nfn main() { #println("{}", f()); }\n'
 run_case "caller return inside a block argument exits the function" "7"
 
-write 'macro run(body: block) {\n    for (let mut i = 0; i < 3; i += 1) {\n        body;\n    }\n}\nfn main() {\n    for (let mut j = 0; j < 2; j += 1) {\n        #run({ break; });\n        println("j");\n    }\n    println("done");\n}\n'
+write 'macro run(body: block) {\n    for (let mut i = 0; i < 3; i += 1) {\n        body;\n    }\n}\nfn main() {\n    for (let mut j = 0; j < 2; j += 1) {\n        #run({ break; });\n        #println("j");\n    }\n    #println("done");\n}\n'
 run_case "caller break inside a block breaks the caller loop" "done"
 
-write 'struct P { x: i32; y: i32; }\nmacro swap_field(a: expr, b: expr, field: ident) {\n    let t = a.field;\n    a.field = b.field;\n    b.field = t;\n}\nfn main() {\n    let mut p = P { .x = 1, .y = 2 };\n    let mut q = P { .x = 3, .y = 4 };\n    #swap_field(&mut p, &mut q, x);\n    println("{} {}", p.x, q.x);\n}\n'
+write 'struct P { x: i32; y: i32; }\nmacro swap_field(a: expr, b: expr, field: ident) {\n    let t = a.field;\n    a.field = b.field;\n    b.field = t;\n}\nfn main() {\n    let mut p = P { .x = 1, .y = 2 };\n    let mut q = P { .x = 3, .y = 4 };\n    #swap_field(&mut p, &mut q, x);\n    #println("{} {}", p.x, q.x);\n}\n'
 run_case "an ident argument names a field at expansion time" "3 1"
 
-write 'macro bump(v: ident) { v += 1; }\nfn main() {\n    let mut x = 4;\n    #bump(x);\n    println("{}", x);\n}\n'
+write 'macro bump(v: ident) { v += 1; }\nfn main() {\n    let mut x = 4;\n    #bump(x);\n    #println("{}", x);\n}\n'
 run_case "an ident argument names a variable" "5"
 
-write 'macro sizeof_type(T: type) -> expr { return sizeof(T); }\nfn main() { println("{}", #sizeof_type(i32)); }\n'
+write 'macro sizeof_type(T: type) -> expr { return sizeof(T); }\nfn main() { #println("{}", #sizeof_type(i32)); }\n'
 run_case "a type argument is a compile-time node" "4"
 
-write 'struct Box<T> { v: T; }\nmacro make(T: type, v: expr) -> expr { return T { .v = v }; }\nfn main() { let b = #make(Box<i32>, 7); println("{}", b.v); }\n'
+write 'struct Box<T> { v: T; }\nmacro make(T: type, v: expr) -> expr { return T { .v = v }; }\nfn main() { let b = #make(Box<i32>, 7); #println("{}", b.v); }\n'
 run_case "a type argument can head a generic struct literal" "7"
 
-write 'macro sum(items: expr...) -> expr {\n    let mut s = 0;\n    for (x : items) { s += x; }\n    return s;\n}\nfn main() { println("{}", #sum(1, 2, 3)); }\n'
+write 'macro sum(items: expr...) -> expr {\n    let mut s = 0;\n    for (x : items) { s += x; }\n    return s;\n}\nfn main() { #println("{}", #sum(1, 2, 3)); }\n'
 run_case "a pack unrolls once per argument" "6"
 
-write 'macro debug(fmt: expr, args: expr...) { eprintln(fmt, args...); }\nfn main() { #debug("{} {}", 1, 2); }\n'
+write 'macro debug(fmt: expr, args: expr...) { #eprintln(fmt, args...); }\nfn main() { #debug("{} {}", 1, 2); }\n'
 run_case "a pack spread splices call arguments" "1 2"
 
-write 'macro inc(x: expr) = x + 1;\nmacro twice(x: expr) -> expr { return #inc(#inc(x)); }\nfn main() { println("{}", #twice(5)); }\n'
+write 'macro inc(x: expr) = x + 1;\nmacro twice(x: expr) -> expr { return #inc(#inc(x)); }\nfn main() { #println("{}", #twice(5)); }\n'
 run_case "macros may call macros with outer substitutions" "7"
 
 printf '%s\n' 'fn double(x: i32) -> i32 { return x * 2; }' 'export macro twice(x: expr) -> expr { return double(x); }' > "$TMP/math.harmony"
-printf '%s\n' 'import "math.harmony";' 'fn main() { println("{}", #math::twice(4)); }' > "$TMP/module.harmony"
+printf '%s\n' 'import "math.harmony";' 'fn main() { #println("{}", #math::twice(4)); }' > "$TMP/module.harmony"
 out="$("$HB" run "$TMP/module.harmony" 2>&1)"
 if [ "$out" = "8" ]; then ok "imported macro resolves in its defining module (ran)"; else bad "imported macro resolves in its defining module (got [$out])"; fi
 
 printf '%s\n' 'const x: i32 = 5;' 'export macro m(v: expr) -> expr { let x = v + 1; return x; }' > "$TMP/math.harmony"
-printf '%s\n' 'import "math.harmony";' 'fn main() { println("{}", #math::m(3)); }' > "$TMP/module.harmony"
+printf '%s\n' 'import "math.harmony";' 'fn main() { #println("{}", #math::m(3)); }' > "$TMP/module.harmony"
 out="$("$HB" run "$TMP/module.harmony" 2>&1)"
 if [ "$out" = "4" ]; then ok "imported macro locals are not renamed to module items (ran)"; else bad "imported macro locals are not renamed to module items (got [$out])"; fi
 
-write 'macro check() -> expr { println("check"); return true; }\nfn main() {\n    let ok = false;\n    if (ok && #check()) { println("yes"); } else { println("no"); }\n}\n'
+write 'macro check() -> expr { #println("check"); return true; }\nfn main() {\n    let ok = false;\n    if (ok && #check()) { #println("yes"); } else { #println("no"); }\n}\n'
 run_case "an expansion in a short-circuited operand does not run" "no"
 
-write 'struct P { x: i32; }\nmacro twice(x: expr) = x * 2;\nmethods P {\n    fn show(&self) { println("{}", #twice(self.x)); }\n}\nfn main() { let p = P { .x = 4 }; p.show(); }\n'
+write 'struct P { x: i32; }\nmacro twice(x: expr) = x * 2;\nmethods P {\n    fn show(&self) { #println("{}", #twice(self.x)); }\n}\nfn main() { let p = P { .x = 4 }; p.show(); }\n'
 run_case "a macro expands inside a method body" "8"
 
-write 'macro twice(x: expr) = x + x;\nfn gen<T: copy>(v: T) -> T { return #twice(v); }\nfn main() { println("{}", gen(3)); }\n'
+write 'macro twice(x: expr) = x + x;\nfn gen<T: copy>(v: T) -> T { return #twice(v); }\nfn main() { #println("{}", gen(3)); }\n'
 run_case "a macro expands inside a generic function" "6"
 
-write 'enum E { A(i32), B }\nmacro pick(e: expr) -> expr {\n    switch (e) {\n        case A(v): { return v; }\n        case B: { return 9; }\n    }\n}\nfn main() { println("{} {}", #pick(E::A(4)), #pick(E::B)); }\n'
+write 'enum E { A(i32), B }\nmacro pick(e: expr) -> expr {\n    switch (e) {\n        case A(v): { return v; }\n        case B: { return 9; }\n    }\n}\nfn main() { #println("{} {}", #pick(E::A(4)), #pick(E::B)); }\n'
 run_case "scoped returns work from every switch arm" "4 9"
 
 write 'fn log(x: i32) { }\nmacro log(x: expr) { }\nfn main() -> i32 {\n    log(1);\n    #log(2);\n    return 0;\n}\n'
@@ -325,7 +325,7 @@ reject_case "statement macro rejects expression position" "MACRO-02"
 write 'macro m(xs: expr..., last: expr) { }\nfn main() -> i32 { return 0; }\n'
 only_stop_case "a pack must be the last parameter" "MACRO-02"
 
-write 'fn main() -> i32 {\n    macro m(x: expr) {\n        let y = x + 1;\n        eprintln("{}", y);\n    }\n    let z = 1;\n    return z;\n}\n'
+write 'fn main() -> i32 {\n    macro m(x: expr) {\n        let y = x + 1;\n        #eprintln("{}", y);\n    }\n    let z = 1;\n    return z;\n}\n'
 only_stop_case "macro in a block does not cascade" "MACRO-02"
 
 write 'struct S { x: i32; }\nmethods S {\n    macro m() { let y = 1; }\n    fn get(&self) -> i32 { return self.x; }\n}\nfn main() -> i32 { return 0; }\n'
@@ -333,10 +333,10 @@ only_stop_case "macro in a methods block does not cascade" "MACRO-02"
 
 # ---------------------------------------------------------------- expansion diagnostics
 
-write 'macro bad(x: expr) -> expr {\n    if (x) { return 1; }\n}\nfn main() { println("{}", #bad(true)); }\n'
+write 'macro bad(x: expr) -> expr {\n    if (x) { return 1; }\n}\nfn main() { #println("{}", #bad(true)); }\n'
 only_stop_case "an expression macro needs a return on every path" "MACRO-02"
 
-write 'macro bad(x: expr) -> expr { return; }\nfn main() { println("{}", #bad(1)); }\n'
+write 'macro bad(x: expr) -> expr { return; }\nfn main() { #println("{}", #bad(1)); }\n'
 only_stop_case "return without a value in an expression macro" "MACRO-02"
 
 write 'macro bad() { return 1; }\nfn main() { #bad(); }\n'
@@ -354,25 +354,25 @@ only_stop_case "continue in a pack unroll has no runtime loop" "MACRO-04"
 write 'macro first() { break; }\nfn main() { #first(); }\n'
 only_stop_case "a stray macro break has no loop to exit" "MACRO-04"
 
-write 'macro m(x: expr) { println("{}", x...); }\nfn main() { #m(1); }\n'
+write 'macro caller(args: expr...) { }\nmacro m(x: expr) { #caller("{}", x...); }\nfn main() { #m(1); }\n'
 only_stop_case "a non-pack spread in a call is rejected" "MACRO-04"
 
 write 'fn f(x: i32) { }\nfn main() { f(1...); }\n'
 only_stop_case "an ordinary call spread outside a macro is rejected" "MACRO-04"
 
-write 'macro bad(b: expr) -> expr { if (b) { return 1; } return "no"; }\nfn main() { println("{}", #bad(true)); }\n'
+write 'macro bad(b: expr) -> expr { if (b) { return 1; } return "no"; }\nfn main() { #println("{}", #bad(true)); }\n'
 only_stop_case "macro return types must agree" "TYPE-01"
 
 write 'struct O { v: i32; }\nmacro bad(s: expr) {\n    let t = s;\n    let u = s;\n}\nfn main() {\n    let s = O { .v = 1 };\n    #bad(s);\n}\n'
 reject_case "moving an eager argument twice is MOVE-01" "MOVE-01"
 
-write 'macro bad() -> expr { let x = 1; return &x; }\nfn main() { let r = #bad(); println("{}", *r); }\n'
+write 'macro bad() -> expr { let x = 1; return &x; }\nfn main() { let r = #bad(); #println("{}", *r); }\n'
 only_stop_case "a reference cannot escape its macro expansion" "LIFE-01"
 
 write 'macro bad(p: expr) -> expr { return p as raw i32; }\nfn main() {\n    let n: i32 = 1;\n    let q = #bad(n);\n}\n'
 reject_case "a macro cannot hide an unchecked cast" "UNCK-01"
 
-write 'macro debug(fmt: expr, args: expr...) { eprintln(fmt, args...); }\nfn main() { #debug("{} {}", 1); }\n'
+write 'macro debug(fmt: expr, args: expr...) { #eprintln(fmt, args...); }\nfn main() { #debug("{} {}", 1); }\n'
 reject_case "expanded format calls still obey FMT-01" "FMT-01"
 
 # ---------------------------------------------------------------- syntax

@@ -57,7 +57,7 @@ fn main() -> i32 {
     let s = print::dump(&ns, prog);
     let want = "program\n  fn main\n    type-name i32\n    block\n      return\n        int #42\n";
     if (s.as_str() != want) {
-        println("got: [{}]", s.as_str());
+        #println("got: [{}]", s.as_str());
         return 1;
     }
 

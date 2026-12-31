@@ -4,7 +4,7 @@
 // This is the shape the checker now enforces — a scalar/pointer signature, a
 // `raw mut T` out-parameter, and a `unit` (C `void`) return all stay valid.
 extern "C" fn lc_syscall3(n: i64, a: i64, b: i64, c: i64) -> i64;
-extern "C" fn lc_put_str(p: raw u8, n: i64);
+extern "C" fn lc_check_boundary(p: raw u8, len: i64, idx: i64, line: i64, col: i64);
 
 fn main() -> i32 {
     // Primitive signature.
@@ -19,7 +19,9 @@ fn main() -> i32 {
     bytes[0] = 79u8;   // 'O'
     bytes[1] = 75u8;   // 'K'
     let p: raw u8 = raw(&bytes[0]);
-    unchecked("write two bytes through the runtime hook") { lc_put_str(p, 2); }
+    unchecked("check a byte boundary through the runtime hook") {
+        lc_check_boundary(p, 2, 0, 0, 0);
+    }
 
     return 9;
 }

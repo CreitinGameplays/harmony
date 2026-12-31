@@ -186,9 +186,10 @@ binary is `harmony-base` (the spec's `lc`).
     at call sites.
   - **`extern fn` FFI** through `unchecked` (UNCK-01/02/05); `lc_syscall3`
     proves the C ABI without a libc.
-  - **`FMT-01`** (§15.1): `print`/`println`/`eprintln` format strings parsed
-    and checked at compile time, lowered to `lc_put_*` hooks
-    (`{}`/`{:5}`/`{:.2}`/`{:05}`/`{:x}`, `{{`/`}}`); `&str` literals work.
+  - **`FMT-01`** (§15.1): literal format strings validated at compile time;
+    after the macro cutover they lower through `#__format_into` and library
+    helpers (`{}`/`{:5}`/`{:.2}`/`{:05}`/`{:x}`/`{?}`/`{{`/`}}`) instead of
+    the retired `lc_put_*` hooks.
   - **Generic monomorphization** (§18): `id<i32>(x)` clones the template,
     substitutes type parameters through the body, registers a concrete
     `name__Ty` instance (deduped, identifier-safe symbols, bounded params).
@@ -308,7 +309,7 @@ binary is `harmony-base` (the spec's `lc`).
 - [x] `extern fn` FFI fixes found while assessing the rewrite's needs: a raw
       pointer compared against `0` now lowers to `icmp … ptr …, null` (LLVM
       rejected `… , 0`); an `extern fn` naming a prelude runtime hook (e.g.
-      `lc_put_str`) no longer emits a duplicate `declare`, which LLVM rejects
+      `lc_flush`) no longer emits a duplicate `declare`, which LLVM rejects
       even with a matching signature. Regression tests `raw-null-cmp`,
       `extern-predeclared`.
 - [x] **Five compiler/runtime bugs found building the LISP interpreter.**
@@ -829,19 +830,18 @@ and (c) treat the latest compiler release as the next seed.
       and renderers/audit/formatter are driver modules. The prelude helpers
       that need location or ownership rules stay compiler/runtime intrinsics
       per §19.8.9; the rest are ordinary library code.
-- [x] Prelude: `print`/`println`/`eprintln` (format checking in the compiler,
-      output in the runtime), `trap`, `assert`, `unreachable`, `exit` (caller
-      location makes them intrinsics), and `swap`/`replace` in the new
-      `library/core/prelude.hr`. `drop`/`leak` and generic `Maybe`/`Outcome`
+- [x] Prelude: output is the library macro family `#print`/`#println`/
+      `#eprint`/`#eprintln`/`#format` (hosted) and `#write`/`#writeln`
+      (freestanding) over `#__format_into`; `trap`, `assert`, `unreachable`,
+      `exit` (caller location makes them intrinsics), and `swap`/`replace` are
+      in `library/core/prelude.hr`. `drop`/`leak` and generic `Maybe`/`Outcome`
       helpers need monomorphized clone/drop glue before they can move out of
       the compiler; the limitation is documented in the library source.
-- [ ] Replace the legacy output builtins with library macros; staging now
-      supports integer decimal/debug/hex, width for integer, character,
-      boolean and text values, UTF-8-safe text precision, Unicode character
-      display and debug escaping, booleans, plus custom `show_spec` dispatch.
-      Remaining primitive formatting,
-      prelude cutover, backend removal and seed qualification are tracked in
-      `docs/format-macros-plan.md`.
+- [x] Replace the legacy output builtins with library macros: all seven
+      public spellings, full specifier support, implicit prelude discovery,
+      byte-identical golden output, `NAME-02` hints for legacy bare calls, and
+      removal of compiler/runtime formatting special cases are complete.
+      `docs/format-macros-plan.md` records the cutover and seed pin.
 - [x] `String`/`.own()`, `Vec`, `Heap`, `Maybe`/`Has`/`Empty`,
       `Outcome`/`Good`/`Bad` and `str` slices with char-boundary traps are
       present as lang items plus `library/core/{str,vec,mem}.hr` and the

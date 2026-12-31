@@ -1,7 +1,7 @@
 // M2: cleanup runs exactly once, in reverse declaration order.
 struct L { id: i32; }
 methods L {
-    fn cleanup(&mut self) { println("drop {}", self.id); }
+    fn cleanup(&mut self) { #println("drop {}", self.id); }
 }
 
 fn main() -> i32 {

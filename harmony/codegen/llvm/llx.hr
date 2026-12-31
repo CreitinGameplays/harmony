@@ -2516,90 +2516,6 @@ fn builtin_args(e: &mut context::Emitter, h: i32) -> &str {
     return slot;
 }
 
-// `print`/`println`/`eprintln` lowered to the runtime formatting hooks.
-fn format_call(e: &mut context::Emitter, h: i32, args: &vec::Vec<i32>) -> &str {
-    let n = node::get(&e.c.nodes, h);
-    let fmtnode = node::get(&e.c.nodes, *args.get(0));
-    let mut f = context::parse_format(fmtnode.sval);
-    let mut fd = "";
-    if (n.ival == 3) { fd = "i64 2"; } else { fd = "i64 1"; }
-    call_void(e, "lc_set_fd", fd);
-    let mut argi: usize = 1;
-    let mut k: usize = 0;
-    while (k < f.pieces.len()) {
-        let piece = *f.pieces.get(k);
-        if (piece.kind == context::FMT_LIT) {
-            let lit = &f.lit.as_str()[piece.start..piece.start + piece.len];
-            let idx = context::intern(e, lit);
-            let sym = context::string_symbol(e, idx);
-            let mut b: str::String = str::String::make();
-            b.push("ptr ");
-            b.push(sym);
-            b.push(", i64 ");
-            b.push_i64(piece.len as i64);
-            call_void(e, "lc_put_str", b.as_str());
-        } else {
-            let arg = *args.get(argi);
-            let val = expr(e, arg);
-            let mut aty = e.expr_ty;
-            let mut b: str::String = str::String::make();
-            if (types::is_untyped_lit(aty)) {
-                if (aty == types::TY_UINT_LIT) { aty = types::TY_I32; }
-                else { aty = types::TY_F64; }
-            }
-            if (types::is_integer(aty) || types::is_bool(aty) || types::is_char(aty)) {
-                if (types::is_char(aty)) {
-                    b.push("i64 ");
-                    b.push(int_convert(e, val, aty, types::TY_I64));
-                    call_void(e, "lc_put_char", b.as_str());
-                } else {
-                    let v = int_convert(e, val, aty, types::TY_I64);
-                    b.push("i64 ");
-                    b.push(v);
-                    b.push(", i64 ");
-                    if (piece.has_width != 0) { b.push_i64(piece.width as i64); }
-                    else { b.push("0"); }
-                    b.push(", i64 ");
-                    if (piece.zero != 0) { b.push("1"); } else { b.push("0"); }
-                    if (piece.kind == context::FMT_HEX) { call_void(e, "lc_put_hex", b.as_str()); }
-                    else if (types::is_bool(aty)) { call_void(e, "lc_put_bool", b.as_str()); }
-                    else if (types::is_unsigned(aty)) { call_void(e, "lc_put_u64", b.as_str()); }
-                    else { call_void(e, "lc_put_i64", b.as_str()); }
-                }
-            } else if (types::is_float(aty)) {
-                let mut v = val;
-                if (aty != types::TY_F64) { v = fp_convert(e, v, aty, types::TY_F64, true); }
-                b.push("double ");
-                b.push(v);
-                b.push(", i64 ");
-                if (piece.has_width != 0) { b.push_i64(piece.width as i64); }
-                else { b.push("0"); }
-                b.push(", i64 ");
-                if (piece.has_prec != 0) { b.push_i64(piece.prec as i64); }
-                else { b.push("0"); }
-                b.push(", i64 ");
-                if (piece.has_prec != 0) { b.push("1"); } else { b.push("0"); }
-                call_void(e, "lc_put_f64", b.as_str());
-            } else {
-                let data = slice_data(e, val);
-                let len = slice_len(e, val);
-                let mut b2: str::String = str::String::make();
-                b2.push("ptr ");
-                b2.push(data);
-                b2.push(", i64 ");
-                b2.push(len);
-                call_void(e, "lc_put_str", b2.as_str());
-            }
-            argi += 1;
-        }
-        k += 1;
-    }
-    if (n.ival == 2 || n.ival == 3) { call_void(e, "lc_put_char", "i64 10"); }
-    call_void(e, "lc_flush", "");
-    e.expr_ty = types::TY_UNIT;
-    return "0";
-}
-
 // Builtins whose call node has no callee child. They must be dispatched
 // before the ordinary-call path dereferences `n.a`.
 fn builtin_no_callee(e: &mut context::Emitter, h: i32, marker: i32,
@@ -2739,9 +2655,6 @@ fn expr_call(e: &mut context::Emitter, h: i32) -> &str {
     if (marker >= 1000 && callee.kind == node::AST_PATH
         && types::type_kind(&e.c.types, retty) == types::CTY_ENUM) {
         return enum_construct(e, h, retty, marker - 1000, &n.kids);
-    }
-    if (marker == 1 || marker == 2 || marker == 3) {
-        return format_call(e, h, &n.kids);
     }
     if (marker == 4) { return builtin_trap(e, h, &n.kids); }
     if (marker == 5) { return builtin_assert(e, h, &n.kids); }

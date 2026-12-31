@@ -25,7 +25,7 @@ fn render_json() -> i32 {
     let s = fmt::render_json(&d);
     let want = "{\"severity\": \"stop\", \"code\": \"LEX-01\", \"title\": \"bad escape\", \"summary\": \"Unknown escape.\", \"primary\": {\"file\": \"x.harmony\", \"line\": 3, \"col\": 11}, \"story\": [], \"fixes\": [{\"label\": \"write a valid literal\", \"edits\": [ {\"file\": \"x.harmony\", \"line\": 3, \"col\": 11, \"len\": 0, \"with\": \"check the code at the reported location\"} ]}], \"learn\": \"harmony explain LEX-01\"}";
     if (s.as_str() != want) {
-        println("got: {}", s.as_str());
+        #println("got: {}", s.as_str());
         return 1;
     }
     return 42;
@@ -34,7 +34,7 @@ fn render_json() -> i32 {
 fn escaping() -> i32 {
     let e = fmt::json_escape("a\"b\\c\nd\te\rf");
     if (e.as_str() != "\"a\\\"b\\\\c\\nd\\te\\rf\"") {
-        println("got: {}", e.as_str());
+        #println("got: {}", e.as_str());
         return 1;
     }
     // UTF-8 and ordinary bytes pass through unchanged.

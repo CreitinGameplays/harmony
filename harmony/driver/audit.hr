@@ -119,15 +119,15 @@ fn json_string(s: &str) -> str::String {
 export fn run(input: &str, format: i32) -> i32 {
     if (input == "") {
         if (format == 2) {
-            print("{{\"file\":\"\",\"sites\":[],\"total\":0,\"lines\":0,\"short\":0,\"oversized\":0}}\n");
+            #print("{{\"file\":\"\",\"sites\":[],\"total\":0,\"lines\":0,\"short\":0,\"oversized\":0}}\n");
         } else {
-            print("unchecked audit - 0 sites - 0 lines total\n");
+            #print("unchecked audit - 0 sites - 0 lines total\n");
         }
         return 0;
     }
     let file = sys::read_file(input);
     if (file.ok != 0) {
-        eprintln("harmony: source not found: {}", input);
+        #eprintln("harmony: source not found: {}", input);
         return 2;
     }
     let mut arena: mem::Arena = mem::Arena { .cur = Raw::null() };
@@ -150,42 +150,42 @@ export fn run(input: &str, format: i32) -> i32 {
     }
     if (format == 2) {
         let path = json_string(input);
-        print("{{\"file\":{},\"sites\":[", path.as_str());
+        #print("{{\"file\":{},\"sites\":[", path.as_str());
         i = 0;
         while (i < sites.len()) {
-            if (i > 0) { print(","); }
+            if (i > 0) { #print(","); }
             let s = sites.get(i);
             let kind = json_string(s.kind);
             let reason = json_string(s.reason);
             if (s.tag != "") {
                 let tag = json_string(s.tag);
-                print("{{\"file\":{},\"line\":{},\"kind\":{},\"lines\":{},\"tag\":{},\"reason\":{}}}",
+                #print("{{\"file\":{},\"line\":{},\"kind\":{},\"lines\":{},\"tag\":{},\"reason\":{}}}",
                       path.as_str(), s.line, kind.as_str(), s.lines,
                       tag.as_str(), reason.as_str());
             } else {
-                print("{{\"file\":{},\"line\":{},\"kind\":{},\"lines\":{},\"reason\":{}}}",
+                #print("{{\"file\":{},\"line\":{},\"kind\":{},\"lines\":{},\"reason\":{}}}",
                       path.as_str(), s.line, kind.as_str(), s.lines, reason.as_str());
             }
             i += 1;
         }
-        print("],\"total\":{},\"lines\":{},\"short\":{},\"oversized\":{}}}\n",
+        #print("],\"total\":{},\"lines\":{},\"short\":{},\"oversized\":{}}}\n",
               sites.len() as i32, total_lines, short, oversized);
         return 0;
     }
-    print("unchecked audit - {} sites - {} lines total\n", sites.len() as i32, total_lines);
+    #print("unchecked audit - {} sites - {} lines total\n", sites.len() as i32, total_lines);
     if (sites.len() > 0) {
-        print("\n");
+        #print("\n");
         i = 0;
         while (i < sites.len()) {
             let s = sites.get(i);
             if (s.tag != "") {
-                print("  {}:{}   {}   {} {}\n", input, s.line, s.kind, s.tag, s.reason);
+                #print("  {}:{}   {}   {} {}\n", input, s.line, s.kind, s.tag, s.reason);
             } else {
-                print("  {}:{}   {}   {}\n", input, s.line, s.kind, s.reason);
+                #print("  {}:{}   {}   {}\n", input, s.line, s.kind, s.reason);
             }
             i += 1;
         }
-        print("\n  {} sites under 12 characters - {} sites over 10 lines\n", short, oversized);
+        #print("\n  {} sites under 12 characters - {} sites over 10 lines\n", short, oversized);
     }
     return 0;
 }

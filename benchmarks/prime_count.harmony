@@ -16,6 +16,6 @@ fn main() -> i32 {
     let argv = args();
     if (argv.len() != 2) { return 2; }
     let limit = (argv[1].len() as u64) * 100000;
-    print("{}\n", count_primes(limit));
+    #print("{}\n", count_primes(limit));
     return 0;
 }

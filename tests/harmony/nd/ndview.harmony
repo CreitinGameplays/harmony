@@ -30,60 +30,60 @@ fn make_image(w: usize, h: usize) -> Heap<[u8; _, _, _]> {
 fn main() -> i32 {
     let mut mat: [i32; 2, 3] = [[1, 2, 3], [4, 5, 6]];
     mat[1, 2] = 99;
-    println("mat {} {} {}\n", mat[1, 2], mat.rank(), mat.len());
+    #println("mat {} {} {}\n", mat[1, 2], mat.rank(), mat.len());
 
     let mut cube: [i32; 2, 3, 4] = [0; 2, 3, 4];
     cube[1, 2, 3] = 42;
-    println("cube {}\n", cube[1, 2, 3]);
+    #println("cube {}\n", cube[1, 2, 3]);
 
     let mut lut: [f32; 4, 4, 4, 4, 4] = [0.0f32; 4, 4, 4, 4, 4];
     lut[0, 2, 1, 3, 0] = 1.5;
-    println("lut {}\n", lut[0, 2, 1, 3, 0]);
+    #println("lut {}\n", lut[0, 2, 1, 3, 0]);
 
     let stack_m: [i32; 3, 3] = [[1, 2, 3], [4, 5, 6], [7, 8, 9]];
-    println("trace {}\n", trace(&stack_m));
+    #println("trace {}\n", trace(&stack_m));
     let hm = heap([1i32; 5, 5]);
-    println("trace_heap {}\n", trace(&hm));
+    #println("trace_heap {}\n", trace(&hm));
 
     let row: &[i32] = stack_m[1, ..];
     let sub: &[i32; _, _] = stack_m[0..2, 1..3];
     let col: &[i32; _] = stack_m[.., 2];
-    println("row {} {}\n", row[0], row[2]);
-    println("sub {} {} {}\n", sub[0, 0], sub[1, 1], sub.dim(0));
-    println("col {} {} {}\n", col[0], col[1], col[2]);
+    #println("row {} {}\n", row[0], row[2]);
+    #println("sub {} {} {}\n", sub[0, 0], sub[1, 1], sub.dim(0));
+    #println("col {} {} {}\n", col[0], col[1], col[2]);
     let flat = col.as_flat();
     switch (flat) {
-        case Has(s): { println("col_flat {}\n", s.len()); }
-        case Empty: { println("col_flat empty\n"); }
+        case Has(s): { #println("col_flat {}\n", s.len()); }
+        case Empty: { #println("col_flat empty\n"); }
     }
 
     let mut sum = 0;
     for (x : &stack_m) { sum += *x; }
-    println("sum {}\n", sum);
+    #println("sum {}\n", sum);
 
     let v: &mut [i32; _, _] = &mut mat;
     v[0, 1] = 77;
-    println("mut {}\n", mat[0, 1]);
+    #println("mut {}\n", mat[0, 1]);
     let sh: [usize; 2] = mat.shape();
-    println("shape {} {}\n", sh[0], sh[1]);
+    #println("shape {} {}\n", sh[0], sh[1]);
 
     let mut img = make_image(4, 3);
     img[2, 1, 3] = 255;
-    println("img {} {} {}\n", img[2, 1, 3], img.dim(0), img.dim(1));
+    #println("img {} {} {}\n", img[2, 1, 3], img.dim(0), img.dim(1));
     let p: &[u8; _, _] = img[1, .., ..];
-    println("p {} {} {}\n", p[0, 3], p.dim(0), p.dim(1));
+    #println("p {} {} {}\n", p[0, 3], p.dim(0), p.dim(1));
 
     let a3: [i32; 3, 2] = [[1, 2], [3, 4], [5, 6]];
     let mut rows: usize = 0;
     for (r : a3.axis(0)) { rows += r.len(); }
-    println("rows {}\n", rows);
+    #println("rows {}\n", rows);
     let one: &[i32; _] = a3.axis(1);
-    println("one {} {} {}\n", one[0], one[1], one[2]);
+    #println("one {} {} {}\n", one[0], one[1], one[2]);
 
     let mut sp: [i32; 2, 4] = [[1, 2, 3, 4], [5, 6, 7, 8]];
     let parts = sp.split_axis_mut(1, 2);
     parts[0][0, 0] = 10;
     parts[1][1, 1] = 80;
-    println("split {} {} {} {}\n", sp[0, 0], sp[1, 3], parts[0].dim(1), parts[1].dim(1));
+    #println("split {} {} {} {}\n", sp[0, 0], sp[1, 3], parts[0].dim(1), parts[1].dim(1));
     return 0;
 }

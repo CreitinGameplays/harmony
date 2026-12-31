@@ -44,25 +44,25 @@ export struct ParseResult {
 }
 
 fn usage() {
-    eprintln("usage: harmony build <file.harmony> [-o out] [-O<level>]");
-    eprintln("       harmony run   <file.harmony> [-O<level>]");
-    eprintln("       harmony check <file.harmony>");
-    eprintln("       harmony --dump-ast <file.harmony>   print the parse tree");
-    eprintln("       harmony --dump-tokens <file.harmony> print the token stream");
-    eprintln("       harmony emit-llvm <file.harmony> [-O<level>]");
-    eprintln("       harmony audit [file.harmony] [--format=json]");
-    eprintln("       harmony fmt   <file.harmony>   canonical formatter");
-    eprintln("       harmony explain <CODE>");
-    eprintln("       harmony --version");
-    eprintln("-O<level>: -O0 -O1 -O2 -O3 -Os -Oz -Og -Ofast (default -O2)");
-    eprintln("-j<N>, --jobs=<N>: parallel LLVM workers (0 = all CPUs)");
-    eprintln("--backend=llvm-c|clang: native LLVM-C or the clang text path");
-    eprintln("--strict: turn WARN diagnostics into a stop");
-    eprintln("--deny-unchecked: reject any `unchecked` site (UNCK-05)");
-    eprintln("--ascii: use ASCII glyph fallbacks for story steps");
-    eprintln("--no-color: never decorate diagnostics with ANSI colour");
-    eprintln("--all: lift the 5-stop / 10-warn display caps");
-    eprintln("--freestanding: load only the allocation-free core prelude");
+    #eprintln("usage: harmony build <file.harmony> [-o out] [-O<level>]");
+    #eprintln("       harmony run   <file.harmony> [-O<level>]");
+    #eprintln("       harmony check <file.harmony>");
+    #eprintln("       harmony --dump-ast <file.harmony>   print the parse tree");
+    #eprintln("       harmony --dump-tokens <file.harmony> print the token stream");
+    #eprintln("       harmony emit-llvm <file.harmony> [-O<level>]");
+    #eprintln("       harmony audit [file.harmony] [--format=json]");
+    #eprintln("       harmony fmt   <file.harmony>   canonical formatter");
+    #eprintln("       harmony explain <CODE>");
+    #eprintln("       harmony --version");
+    #eprintln("-O<level>: -O0 -O1 -O2 -O3 -Os -Oz -Og -Ofast (default -O2)");
+    #eprintln("-j<N>, --jobs=<N>: parallel LLVM workers (0 = all CPUs)");
+    #eprintln("--backend=llvm-c|clang: native LLVM-C or the clang text path");
+    #eprintln("--strict: turn WARN diagnostics into a stop");
+    #eprintln("--deny-unchecked: reject any `unchecked` site (UNCK-05)");
+    #eprintln("--ascii: use ASCII glyph fallbacks for story steps");
+    #eprintln("--no-color: never decorate diagnostics with ANSI colour");
+    #eprintln("--all: lift the 5-stop / 10-warn display caps");
+    #eprintln("--freestanding: load only the allocation-free core prelude");
 }
 
 fn flag_value(a: &str, flag: &str) -> &life(static) str {
@@ -155,7 +155,7 @@ export fn parse(av: &[&str]) -> ParseResult {
             if (backend == "llvm-c") { o.llvmc = 1; }
             else if (backend == "clang") { o.llvmc = 0; }
             else {
-                eprintln("harmony: unknown backend: {}", backend);
+                #eprintln("harmony: unknown backend: {}", backend);
                 return ParseResult { .ok = -1, .opts = o };
             }
             i += 1;
@@ -165,7 +165,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         if (jlong != "") {
             let n = parse_jobs(jlong);
             if (n < 0) {
-                eprintln("harmony: bad job count: {}", jlong);
+                #eprintln("harmony: bad job count: {}", jlong);
                 return ParseResult { .ok = -1, .opts = o };
             }
             o.jobs = n;
@@ -175,7 +175,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         if (a == "-j" && i + 1 < av.len()) {
             let n = parse_jobs(av[i + 1]);
             if (n < 0) {
-                eprintln("harmony: bad job count: {}", av[i + 1]);
+                #eprintln("harmony: bad job count: {}", av[i + 1]);
                 return ParseResult { .ok = -1, .opts = o };
             }
             o.jobs = n;
@@ -185,7 +185,7 @@ export fn parse(av: &[&str]) -> ParseResult {
         if (str::starts_with(a, "-j") && a.len() > 2) {
             let n = parse_jobs(&a[2..a.len()]);
             if (n < 0) {
-                eprintln("harmony: bad job count: {}", a);
+                #eprintln("harmony: bad job count: {}", a);
                 return ParseResult { .ok = -1, .opts = o };
             }
             o.jobs = n;
@@ -210,15 +210,15 @@ export fn parse(av: &[&str]) -> ParseResult {
             else if (fmt == "line") { o.format = FORMAT_LINE; }
             else if (fmt == "json") { o.format = FORMAT_JSON; }
             else {
-                eprintln("harmony: unknown format: {}", fmt);
+                #eprintln("harmony: unknown format: {}", fmt);
                 return ParseResult { .ok = -1, .opts = o };
             }
             i += 1;
             continue;
         }
         if (str::starts_with(a, "-")) {
-            if (str::starts_with(a, "-O")) { eprintln("harmony: usage.bad-opt: {}", a); }
-            else { eprintln("harmony: unknown flag: {}", a); }
+            if (str::starts_with(a, "-O")) { #eprintln("harmony: usage.bad-opt: {}", a); }
+            else { #eprintln("harmony: unknown flag: {}", a); }
             return ParseResult { .ok = -1, .opts = o };
         }
         if (o.cmd == CMD_EXPLAIN && o.code == "") {
@@ -231,7 +231,7 @@ export fn parse(av: &[&str]) -> ParseResult {
             i += 1;
             continue;
         }
-        eprintln("harmony: too many inputs: {}", a);
+        #eprintln("harmony: too many inputs: {}", a);
         return ParseResult { .ok = -1, .opts = o };
     }
     if (o.cmd == CMD_VERSION || o.cmd == CMD_AUDIT) {

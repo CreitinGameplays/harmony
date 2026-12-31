@@ -3,7 +3,7 @@ import "../../../library/core/vec.hr";
 
 struct L { id: i32; }
 methods L {
-    fn cleanup(&mut self) { println("drop {}", self.id); }
+    fn cleanup(&mut self) { #println("drop {}", self.id); }
 }
 
 fn main() -> i32 {

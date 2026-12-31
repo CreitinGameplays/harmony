@@ -9,10 +9,12 @@ recognizes today vs. what the spec defines.
 The lexer (§4) and parser (§18) are implemented (M0): the tables below are
 the vocabulary they recognize. `new` is no longer a keyword (v0.3.2): the
 heap form is the built-in `heap(x)` (docs/harmony.md §12.2). The scoped AST
-macro **front end** is also implemented: `macro` declarations, `#name(...)`
-calls, `#`/`...` tokens, and `MACRO-01`/`MACRO-02` validation. Macro
-**expansion** is pending, so a well-formed call stops with the deliberate
-`ICE-01` boundary described in docs/harmony.md §20.5.
+macro system is also implemented: `macro` declarations, `#name(...)` calls,
+`#`/`...` tokens, packs/spreads, hygiene, and `MACRO-01`/`MACRO-02`/`MACRO-04`
+validation. Output formatting is ordinary library macro code
+(`#print`, `#println`, `#eprint`, `#eprintln`, `#format`, `#write`, `#writeln`)
+backed by the single compile-time primitive `#__format_into`; the old bare
+calls get a `NAME-02` hint instead of a compiler special case.
 
 ## Keywords (docs/harmony.md §4.2)
 
@@ -50,7 +52,9 @@ a `NAME-02` translation hint): `unsafe` `impl` `match` `trait` `pub` `use`
 
 | Name | Kind |
 |---|---|
-| `print` `println` `eprintln` | output |
+| `#print` `#println` `#eprint` `#eprintln` | hosted output macros (stdout / stderr) |
+| `#write` `#writeln` | sink output macros (core, freestanding) |
+| `#format` | build an owned `String` (hosted) |
 | `trap` `assert` `exit` `leak` `drop` `swap` `replace` | control / ownership |
 | `args` | process arguments (`args() -> &[&str]`, §15.6) |
 | `alloc` `dealloc` `reinterpret` | `unchecked fn`s (§13.2) |
@@ -63,18 +67,19 @@ a `NAME-02` translation hint): `unsafe` `impl` `match` `trait` `pub` `use`
 | `fnptr(name)` | v1 compiler intrinsic: address of a declared function as `raw u8`, used for thread entries; the archived v0 `harmony-base` did not parse it |
 | `else` (on a simple statement) | v1 final-compiler clause: `let x = f() else return;`, `x = f() else (e) { ... };`, `f() else trap("...");`. Only `Maybe`/`Outcome`; see FLOW-01/02/03 |
 | named payload / struct pattern | v1 final compiler: `enum E { V { f: T } }`, `E::V { .f = x }`, and `case V { f: p }:` / `case S { f: p }:` in `switch` |
-| `macro` declaration | `macro name(params) { ... }`, `macro name(params) -> expr { ... }`, `macro name(params) = expr;` (§20.5 front end; expansion pending) |
-| `#` / `...` | macro call prefix and variadic pack/spread markers: `#name(...)`, `items: expr...`, `pack...` (§20.5 front end; expansion pending) |
-| `expr` `code` `block` `type` `ident` | macro parameter kinds, only after `:` in a macro parameter list (§20.5 front end; expansion pending) |
+| `macro` declaration | `macro name(params) { ... }`, `macro name(params) -> expr { ... }`, `macro name(params) = expr;` (§20.5) |
+| `#` / `...` | macro call prefix and variadic pack/spread markers: `#name(...)`, `items: expr...`, `pack...` (§20.5) |
+| `expr` `code` `block` `type` `ident` | macro parameter kinds, only after `:` in a macro parameter list (§20.5) |
 | `str::from_parts(p, len)` | the `str` lang item (§19.8.9): build a `&str` from owned bytes + length; needs `unchecked` because the pointer is unchecked. Used by `library/core`'s `String::as_str`. |
 | `Type::make()` | constructor convention (a named `make`, not a keyword) |
 
 **Split rule (docs/harmony.md §19.8):** only the `sizeof`/`heap`/`raw`
 forms, the trap-and-pointer intrinsics, and the syntax glue are compiler
-concerns. `print`/`println`/`format`, the collections, the numeric method
+concerns. The output macros (`#print`, `#println`, `#eprint`, `#eprintln`,
+`#format`, `#write`, `#writeln`), the collections, the numeric method
 families, I/O, and the runtime entry/allocator are **library** code. The
 compiler recognizes their hook *names and shapes* (`next`, `cleanup`,
-`clone`, `eq`, `cmp`, `show`), never their implementations.
+`clone`, `eq`, `cmp`, `show`, `show_spec`), never their implementations.
 
 ## Diagnostic codes (docs/harmony.md §16.10)
 
